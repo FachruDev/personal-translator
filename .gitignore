@@ -1,0 +1,5 @@
+collector/.venv/
+collector/.browser-profile/
+__pycache__/
+library/
+*.tmp
