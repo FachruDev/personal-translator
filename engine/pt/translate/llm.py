@@ -68,15 +68,18 @@ class Usage:
     prompt_tokens: int = 0
     completion_tokens: int = 0
     requests: int = 0
+    reasoning_tokens: int = 0  # bagian dari completion_tokens (ditagih sebagai output)
     calls: list[dict] = field(default_factory=list)  # per permintaan: kind, token (untuk tabel usage)
 
     def add(self, data: dict, kind: str) -> None:
         u = data.get("usage") or {}
         p, c = int(u.get("prompt_tokens") or 0), int(u.get("completion_tokens") or 0)
+        r = int(u.get("reasoning_tokens") or (u.get("completion_tokens_details") or {}).get("reasoning_tokens") or 0)
         self.prompt_tokens += p
         self.completion_tokens += c
+        self.reasoning_tokens += r
         self.requests += 1
-        self.calls.append({"kind": kind, "prompt_tokens": p, "completion_tokens": c})
+        self.calls.append({"kind": kind, "prompt_tokens": p, "completion_tokens": c, "reasoning_tokens": r})
 
     def cost_usd(self, model: str) -> float | None:
         price = PRICES.get(model)
@@ -86,7 +89,7 @@ class Usage:
 
     def as_dict(self, model: str | None = None) -> dict:
         d = {"prompt_tokens": self.prompt_tokens, "completion_tokens": self.completion_tokens,
-             "requests": self.requests}
+             "reasoning_tokens": self.reasoning_tokens, "requests": self.requests}
         cost = self.cost_usd(model) if model else None
         if cost is not None:
             d["cost_usd"] = cost
@@ -111,6 +114,21 @@ def _content_text(data: dict) -> str:
     return content
 
 
+MAX_TOKENS_CAP = 64_000
+
+
+def _grow_if_truncated(data: dict, body: dict, log, what: str) -> bool:
+    """Lewat Neon, GLM 5.3 Flash berpikir (reasoning) secara default dan token berpikir ikut memakai max_tokens.
+    Bila jawaban terpotong (finish_reason=length) tanpa isi, gandakan batasnya untuk percobaan berikutnya.
+    Isi prompt TIDAK berubah (D6); hanya batas atas token."""
+    finish = (data.get("choices") or [{}])[0].get("finish_reason")
+    if finish != "length" or body["max_tokens"] >= MAX_TOKENS_CAP:
+        return False
+    body["max_tokens"] = min(MAX_TOKENS_CAP, body["max_tokens"] * 2)
+    log(f"    {what}: jawaban terpotong (reasoning), max_tokens -> {body['max_tokens']}")
+    return True
+
+
 def _json_array(text: str):
     m = re.search(r"\[.*\]", text, re.S)
     try:
@@ -119,8 +137,20 @@ def _json_array(text: str):
         return None
 
 
+def body_extra(reasoning: str | None) -> dict:
+    """Parameter tambahan untuk mode berpikir. None/"default" = tidak ada (perilaku 9/10 saat ini).
+    Neon Gateway hanya menghormati `reasoning_effort` (dicek 2 Des 2026): "low" ±0 token berpikir;
+    `thinking`/`reasoning`/`enable_thinking` diabaikan."""
+    if not reasoning or reasoning == "default":
+        return {}
+    if reasoning not in ("low", "medium", "high"):
+        raise ValueError(f"reasoning tidak dikenal: {reasoning}")
+    return {"reasoning_effort": reasoning}
+
+
 def call_glm(regions: list[dict], images: dict, glossary: dict, context: list[str], usage: Usage, log=print,
-             provider: str | None = None, model: str | None = None, sleep=time.sleep) -> list[dict]:
+             provider: str | None = None, model: str | None = None, sleep=time.sleep,
+             reasoning: str | None = None) -> list[dict]:
     import requests
 
     content = []
@@ -145,6 +175,7 @@ def call_glm(regions: list[dict], images: dict, glossary: dict, context: list[st
         body["reasoning"] = {"exclude": True}
     elif provider == "zai":
         body["thinking"] = {"type": "disabled"}
+    body.update(body_extra(reasoning))
     headers = {"Authorization": f"Bearer {api_key(provider)}", "Content-Type": "application/json",
                "X-Title": "personal-translator"}
     last = ""
@@ -180,13 +211,14 @@ def call_glm(regions: list[dict], images: dict, glossary: dict, context: list[st
             last = f"jawaban kurang {len(missing)} ID: {missing[:5]}"
         else:
             last = f"bukan JSON: {text[:200]}"
+        _grow_if_truncated(data, body, log, "terjemah")
         log(f"    ulang ({last[:120]})")
         sleep(3)
     raise RuntimeError(f"GLM gagal: {last}")
 
 
 def polish(items: list[dict], glossary: dict, usage: Usage, log=print, provider=None, model=None,
-           sleep=time.sleep) -> tuple[dict, set[str]]:
+           sleep=time.sleep, reasoning: str | None = None) -> tuple[dict, set[str]]:
     """Koreksi akhir satu chapter (teks saja). items: [{id, cat, en, tr}].
     Hasil: ({id: {tr, cat}} yang berubah, {id yang chunk-nya gagal dikoreksi})."""
     import requests
@@ -202,6 +234,7 @@ def polish(items: list[dict], glossary: dict, usage: Usage, log=print, provider=
                 "messages": [{"role": "system", "content": POLISH_SYSTEM}, {"role": "user", "content": user}]}
         if provider == "openrouter":
             body["reasoning"] = {"exclude": True}
+        body.update(body_extra(reasoning))
         headers = {"Authorization": f"Bearer {api_key(provider)}", "Content-Type": "application/json"}
         ok = False
         for attempt in range(3):
@@ -221,6 +254,7 @@ def polish(items: list[dict], glossary: dict, usage: Usage, log=print, provider=
                         changes[o["id"]] = {k: str(o[k]) for k in ("tr", "cat") if o.get(k)}
                 ok = True
                 break
+            _grow_if_truncated(data, body, log, "koreksi")
             log(f"    koreksi: jawaban tidak terbaca, ulang ({text[:80]})")
             sleep(3)
         if not ok:

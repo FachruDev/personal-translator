@@ -24,12 +24,68 @@ def connect(autocommit: bool = True) -> psycopg.Connection:
     (Tanpa autocommit, query pertama membuka transaksi implisit dan `conn.transaction()` hanya jadi savepoint
     yang ikut dibatalkan saat koneksi ditutup.)"""
     s = config.settings()
+    url, extra = s.database_url, {}
+    schema = config.env("PT_DB_SCHEMA")
+    if schema:
+        # Skema terpisah (tes integrasi): search_path level sesi tidak bertahan di pooler mode transaksi,
+        # jadi pakai endpoint langsung (host tanpa "-pooler") + opsi startup.
+        if not schema.replace("_", "").isalnum():
+            raise ValueError("PT_DB_SCHEMA hanya boleh huruf, angka, dan _")
+        url = url.replace("-pooler.", ".", 1)
+        extra["options"] = f"-c search_path={schema},public"
     try:
-        return psycopg.connect(s.database_url, autocommit=autocommit, row_factory=dict_row,
+        return psycopg.connect(url, autocommit=autocommit, row_factory=dict_row,
                                prepare_threshold=None, connect_timeout=20,
-                               application_name="pt-engine")
+                               application_name="pt-engine", **extra)
     except psycopg.Error as e:
         raise RuntimeError(config.redact(f"Gagal terhubung ke database: {e}")) from None
+
+
+class LiveConn:
+    """Koneksi yang menyambung ulang sendiri. Neon menutup koneksi yang menganggur beberapa menit (terlihat
+    saat e2e: "SSL error: unexpected eof" setelah ±4 mnt menunggu GLM), jadi sebelum dipakai lagi setelah lama
+    diam, koneksi diuji dengan SELECT 1 dan diganti bila putus. API-nya sama dengan psycopg.Connection untuk
+    `execute`, `cursor`, dan `transaction` (yang dipakai engine)."""
+
+    def __init__(self, max_idle_s: float = 45.0):
+        self.max_idle_s = max_idle_s
+        self._c: psycopg.Connection | None = None
+        self._last = 0.0
+
+    def _get(self) -> psycopg.Connection:
+        import time
+
+        c = self._c
+        if c is None or c.closed or c.broken:
+            self._replace()
+        elif time.monotonic() - self._last > self.max_idle_s and c.info.transaction_status == 0:  # IDLE
+            try:
+                c.execute("SELECT 1")
+            except psycopg.Error:
+                self._replace()
+        self._last = time.monotonic()
+        return self._c
+
+    def _replace(self) -> None:
+        if self._c is not None:
+            with contextlib.suppress(Exception):
+                self._c.close()
+        self._c = connect()
+
+    def execute(self, *a, **kw):
+        return self._get().execute(*a, **kw)
+
+    def cursor(self, *a, **kw):
+        return self._get().cursor(*a, **kw)
+
+    def transaction(self, *a, **kw):
+        return self._get().transaction(*a, **kw)
+
+    def close(self) -> None:
+        if self._c is not None:
+            with contextlib.suppress(Exception):
+                self._c.close()
+            self._c = None
 
 
 @contextlib.contextmanager

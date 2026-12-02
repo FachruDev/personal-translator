@@ -228,3 +228,34 @@ async def collect_async(url: str, adapter: BaseAdapter | None = None, show_brows
 def collect(url: str, **kw) -> CollectResult:
     """Versi sinkron dari `collect_async` (untuk worker/CLI)."""
     return asyncio.run(collect_async(url, **kw))
+
+
+async def _verify_async(url: str, wait_s: int, log) -> bool:
+    from playwright.async_api import async_playwright
+
+    async with async_playwright() as pw:
+        ctx = await pw.chromium.launch_persistent_context(
+            str(profile_dir()), headless=False, **_launch_options(), viewport={"width": 1080, "height": 1600},
+            args=["--disable-blink-features=AutomationControlled"])
+        try:
+            page = ctx.pages[0] if ctx.pages else await ctx.new_page()
+            await page.goto(url, wait_until="domcontentloaded", timeout=60_000)
+            if not await _is_challenge(page, url):
+                log("Tidak ada verifikasi; halaman sudah bisa dibuka.")
+                return True
+            log(f"Selesaikan verifikasi di jendela browser (maks {wait_s} dtk)...")
+            deadline = time.time() + wait_s
+            while time.time() < deadline:
+                await asyncio.sleep(2)
+                if not await _is_challenge(page, url):
+                    await asyncio.sleep(3)  # beri waktu cookie tersimpan
+                    log("Verifikasi berhasil; cookie tersimpan di profil browser.")
+                    return True
+            return False
+        finally:
+            await ctx.close()
+
+
+def open_for_verification(url: str, wait_s: int = 300, log=print) -> bool:
+    """Buka browser TAMPIL di URL; pemilik mengklik verifikasi anti-bot sendiri (tidak diselesaikan otomatis)."""
+    return asyncio.run(_verify_async(url, wait_s, log))

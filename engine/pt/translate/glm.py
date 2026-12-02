@@ -39,7 +39,7 @@ def make_batches(todo: list[dict], max_regions: int = MAX_REGIONS_PER_CALL,
 def translate_chapter(pages: list[str], regions: dict[str, list[dict]], load_image: Callable[[str], object],
                       glossary: dict, cache: dict, usage: Usage, *, log=print, provider: str | None = None,
                       model: str | None = None, on_batch: Callable[[list[tuple[dict, dict]]], None] | None = None,
-                      sleep=time.sleep) -> int:
+                      sleep=time.sleep, reasoning: str | None = None) -> int:
     """Terjemahkan area yang belum ada di `cache`. Mengembalikan jumlah permintaan."""
     todo = [r for p in pages for r in regions[p] if r["id"] not in cache]
     batches = make_batches(todo)
@@ -52,7 +52,8 @@ def translate_chapter(pages: list[str], regions: dict[str, list[dict]], load_ima
             if p not in images:
                 images[p] = load_image(p)
         t0 = time.time()
-        res = call_glm(b, images, glossary, context, usage, log=log, provider=provider, model=model, sleep=sleep)
+        res = call_glm(b, images, glossary, context, usage, log=log, provider=provider, model=model, sleep=sleep,
+                       reasoning=reasoning)
         done = []
         for r, o in zip(b, res):
             cache[r["id"]] = {"cat": str(o.get("cat", "other")), "en": str(o.get("en", "")), "tr": str(o.get("tr", ""))}
@@ -73,7 +74,7 @@ def needs_polish(pages: list[str], cache: dict) -> bool:
 
 def polish_chapter(pages: list[str], regions: dict[str, list[dict]], glossary: dict, cache: dict, usage: Usage, *,
                    log=print, provider: str | None = None, model: str | None = None,
-                   sleep=time.sleep) -> list[str]:
+                   sleep=time.sleep, reasoning: str | None = None) -> list[str]:
     """Koreksi seluruh chapter. Mengubah `cache` di tempat; mengembalikan ID yang berubah/ditandai.
 
     Berbeda dari kode lama: area di chunk yang gagal dikoreksi TIDAK ditandai `polished`, sehingga bisa diulang.
@@ -81,7 +82,8 @@ def polish_chapter(pages: list[str], regions: dict[str, list[dict]], glossary: d
     items = [{"id": r["id"], "cat": cache[r["id"]]["cat"], "en": cache[r["id"]]["en"], "tr": cache[r["id"]]["tr"]}
              for p in pages for r in regions[p] if r["id"] in cache and cache[r["id"]].get("en")]
     t0 = time.time()
-    changes, failed = polish(items, glossary, usage, log=log, provider=provider, model=model, sleep=sleep)
+    changes, failed = polish(items, glossary, usage, log=log, provider=provider, model=model, sleep=sleep,
+                             reasoning=reasoning)
     touched = []
     for k, ch in changes.items():
         old = cache[k].get("tr")

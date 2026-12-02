@@ -7,6 +7,7 @@ yang mungkin memuat nilai dari lingkungan (pesan exception library pihak ketiga,
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -77,6 +78,8 @@ def redact(text: str) -> str:
         pw = urlparse(db).password
         if pw and len(pw) >= 6:
             out = out.replace(pw, "***")
+    # URL presigned S3 (mis. di traceback kernel): tanda tangan & kredensial sementaranya tetap rahasia
+    out = re.sub(r"(X-Amz-(?:Signature|Credential|Security-Token)=)[^&\s\"']+", r"\1***", out)
     return out
 
 

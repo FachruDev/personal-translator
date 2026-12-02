@@ -16,3 +16,5 @@ images_toonz_*/
 spikes/.phase0-state.json
 *.egg-info/
 .pytest_cache/
+# gambar perbandingan e2e lokal
+e2e-compare/

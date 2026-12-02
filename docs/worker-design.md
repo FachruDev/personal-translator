@@ -396,7 +396,7 @@ yang sama dengan CLI; tidak ada logika di lapisan MCP.
 | 0. Spike ✅ | presigned GET/PUT Neon Storage dari PC **dan dari kernel Kaggle**; ukur kecepatan | selesai 2 Des 2026 — D4 dipakai (§4.1) |
 | 1. Fondasi ✅ | `engine/` + pyproject, config/redact, db + migrasi `0001`, storage, `pt init`, `pt import-library`, `pt check` | selesai 2 Des 2026 — lihat §11.1 |
 | 2. Pindah engine ✅ | collect/detect/translate/render ke modul `pt` tanpa ubah perilaku; tes §10.1–10.2 | selesai 2 Des 2026 — lihat §11.2 |
-| 3. Antrean | `jobs`, worker, lease, retry, batch runner Kaggle via storage, `pt add/status/retry` | 3 chapter baru dari comix.to jalan dari `pt add` sampai `published` dalam satu batch Kaggle |
+| 3. Antrean ✅ | `jobs`, worker, lease, retry, batch runner Kaggle via storage, `pt add/status/retry/verify` | selesai 2 Des 2026 — lihat §11.3 (uji dengan impor lokal; comix.to menunggu verifikasi pemilik) |
 | 4. MCP & bersih-bersih | MCP baru, setup.ps1 baru, `legacy/` dihapus, README diperbarui | alur lengkap dari chat Claude; tidak ada lagi state di file JSON/Drive |
 | 5. Adapter situs | adapter `generic`, `zipimport`, adapter kedua (mis. toonz via `pt verify`) | 10 link dari ≥2 situs dalam satu `pt add` |
 
@@ -433,6 +433,37 @@ Setelah fase 4, web Next.js (roadmap no. 2) bisa dibangun di atas skema ini tanp
   `collector/core.py`. Uji ambil-ulang nyata ch-15 (`pt fetch … --show --compare …`) menunggu pemilik mengklik
   verifikasi sekali.
 - Perintah baru: `pt fetch <url> --out DIR [--show] [--compare DIR]` (uji adapter tanpa menyentuh DB/storage).
+
+### 11.3 Catatan hasil fase 3
+
+- Modul: `pt.jobs` (klaim SKIP LOCKED, lease, klasifikasi error, retry), `pt.pipeline` (`intake`, `collect_stage`,
+  `translate_stage`, `publish_stage`, `context`), `pt.detect` (`batch`, `kaggle_api`, `kernel_runner`),
+  `pt.worker`, `pt.status`. Kernel baru: `<user>/personal-translator-stage1` (kernel lama `-run` tidak disentuh).
+- Perintah: `pt add <url…>` / `pt add --from <folder|zip> --series S --chapter N`, `pt worker [--once]`,
+  `pt status`, `pt retry <seri>/<nomor> --from <tahap>`, `pt verify <url>` (pemilik mengklik verifikasi sendiri).
+- Branch Neon `dev` tidak dibuat: tes integrasi memakai **skema Postgres sementara** (`PT_DB_SCHEMA`, lewat
+  endpoint langsung tanpa pooler) yang dibuat dan dihapus oleh tes — tanpa kredensial baru, data produksi utuh.
+  Tes alur penuh lewat `Worker(once=True)` dengan storage/GPU/GLM tiruan: hasil `out/` identik per piksel dengan
+  `id/` lama; translate ulang tidak memanggil GLM lagi.
+- **E2E nyata** (impor ulang raw ch-15 + ch-16 sebagai seri `e2e-uji`, glosarium sama, satu batch):
+  - push batch 4 dtk (manifest + kernel); kernel T4 268 dtk termasuk boot (deteksi+LaMa ±100 dtk/chapter);
+  - translate ch-15 mulai saat ch-16 masih di GPU (hasil per chapter dibaca dari storage);
+  - kotak deteksi **identik** dengan run asli (166/166, 194/194); terjemahan setara (GLM tidak deterministik;
+    47/149 dan 73/172 balon sama persis, sisanya variasi kata, lihat `e2e-compare/`);
+  - biaya GLM total $0,067 untuk 2 chapter (±$0,034/chapter, termasuk percobaan koreksi yang terpotong).
+- Temuan & perbaikan saat e2e:
+  1. Run pertama dibatalkan Kaggle (`cancel_acknowledged`, log kosong) → batch gagal, chapter diulang otomatis,
+     run kedua sukses. Penyebab belum pasti (kemungkinan halaman kernel dibuka di mode Edit).
+  2. Lewat Neon, GLM 5.3 Flash **reasoning menyala** (kode lama hanya mematikannya untuk openrouter/zai), jadi
+     koreksi 120 balon terpotong di 13.200 token tanpa isi. Perbaikan: `max_tokens` digandakan otomatis saat
+     `finish_reason=length` (prompt tidak berubah). Mematikan reasoning = keputusan kualitas pemilik (uji banding).
+  3. Neon memutus koneksi yang menganggur ±4 mnt (`SSL error: unexpected eof`) → `db.LiveConn` menyambung ulang
+     otomatis; kegagalan mencatat status tidak lagi meninggalkan job `running` tanpa penanganan.
+  4. `pt worker --once` kini menunggu percobaan ulang yang terjadwal ≤20 mnt, bukan langsung keluar.
+- Audit keamanan: URL presigned (tanda tangan/kredensial) disaring dari semua pesan error (`redact`); kernel hanya
+  mendapat URL GET/PUT per objek berumur 12 jam (tidak bisa list/hapus); kernel privat; impor zip memakai nama
+  berkas hanya untuk urutan (tidak ada zip-slip) dan membatasi 40 MB per gambar; kolom SQL dinamis hanya dari
+  daftar tetap; nama skema uji divalidasi.
 
 ## 12. Keputusan yang masih perlu pemilik
 

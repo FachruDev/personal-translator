@@ -130,7 +130,7 @@ Syarat: PC pemilik menyala selama proses (untuk collector dan orchestrator). Pro
 - Satu permintaan memuat maksimal 20 area / 8 halaman agar model paham konteks adegan. Ringkasan hasil sebelumnya ikut dikirim sebagai konteks.
 - 10 kategori: `speech, thought, narration, title, sign, sidenote, sfx_small, sfx_large, credit, other`. Default yang diterjemahkan: `speech, thought, narration, title, sign, sidenote`. SFX dan watermark dibiarkan asli.
 - **Glosarium per seri** (`<series>/glossary.json`): nama tokoh, gaya sapaan (aku/kamu), istilah, sinopsis.
-- Mode berpikir model dimatikan. `max_tokens = 2000 + 250 × jumlah area`.
+- Mode berpikir (reasoning) dimatikan hanya untuk `openrouter` dan `zai`. **Lewat Neon, reasoning menyala** (hasil 9/10 dibuat dalam kondisi ini) dan token berpikir ikut memakai `max_tokens = 2000 + 250 × jumlah area`; engine menggandakan batas itu otomatis bila jawaban terpotong (`finish_reason=length`).
 - Cache `glm_cache.json` mencegah pembayaran ganda saat diulang.
 - Penanganan error: HTTP 400–404 / API key salah → `glm_blocked` (tidak diulang otomatis). Error lain → `glm_paused`, dilanjutkan otomatis ≥2 menit kemudian. Kuota habis → lanjut setelah pergantian hari UTC.
 

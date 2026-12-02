@@ -66,6 +66,14 @@ def test_redact(monkeypatch):
     assert "super-secret-value-123" not in msg and "p4ssw0rd-xyz" not in msg
 
 
+def test_redact_presigned_url():
+    u = ("HTTPError 403 for https://s3.x/b/k.webp?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKID%2F2026"
+         "&X-Amz-Date=20261202T000000Z&X-Amz-Expires=600&X-Amz-Signature=abcdef0123456789 end")
+    r = config.redact(u)
+    assert "abcdef0123456789" not in r and "AKID%2F2026" not in r
+    assert "X-Amz-Signature=***" in r and r.endswith(" end")
+
+
 def test_settings_repr_has_no_secret(monkeypatch):
     for k, v in {"DATABASE_URL": "postgresql://u:pw123456@h/d", "AWS_ENDPOINT_URL_S3": "https://s3",
                  "AWS_ACCESS_KEY_ID": "AKIDEXAMPLE1", "AWS_SECRET_ACCESS_KEY": "secretexample1"}.items():
