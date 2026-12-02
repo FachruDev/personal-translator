@@ -114,8 +114,12 @@ def start(conn, st: Storage, backend, picked: list[dict], log=print) -> str:
         conn.execute("UPDATE gpu_batches SET status = 'running', kernel_version = %s, started_at = now() "
                      "WHERE id = %s", (version, batch_id))
         jobs.event(conn, f"batch GPU dimulai: {len(picked)} chapter, {sum(j['pages'] or 0 for j in picked)} halaman, "
-                         f"kernel versi {version}", batch_id=batch_id)
+                         f"{backend.name} versi {version}", batch_id=batch_id)
+        if hasattr(backend, "describe"):
+            jobs.event(conn, backend.describe(), batch_id=batch_id, level="warn")
     log(f"batch {batch_id[:8]}: {len(picked)} chapter dikirim ke {backend.name} (versi {version})")
+    if hasattr(backend, "describe"):
+        log(backend.describe())
     return batch_id
 
 

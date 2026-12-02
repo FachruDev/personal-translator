@@ -83,21 +83,42 @@ def redact(text: str) -> str:
     return out
 
 
+ENGINE_CONFIG_KEYS = {
+    "provider": "penyedia GLM: neon | openrouter | zai",
+    "glm_model": "nama model, mis. glm-5-3-flash",
+    "reasoning": "mode berpikir: (kosong)=default | medium | low | high",
+    "polish": "true/false: tahap koreksi chapter",
+    "gpu_backend": "kaggle (otomatis) | colab (manual, skrip ditulis ke folder data)",
+    "font_dialog": "path .ttf/.otf font dialog (opsional)",
+    "font_sfx": "path .ttf/.otf font SFX (opsional)",
+}
+
+
+def engine_config_path() -> Path:
+    return Path(env("PT_ENGINE_CONFIG") or ROOT / "config" / "engine.json")
+
+
 def engine_options() -> dict:
-    """Pengaturan engine non-rahasia (provider/model GLM, font, polish). Sementara masih memakai
-    collector/config.json agar collector lama dan engine baru membaca berkas yang sama (dipindah di fase 4)."""
+    """Pengaturan engine non-rahasia dari config/engine.json (lihat ENGINE_CONFIG_KEYS)."""
     import json
 
-    f = Path(env("PT_ENGINE_CONFIG") or ROOT / "collector" / "config.json")
     try:
-        return json.loads(f.read_text(encoding="utf-8"))
+        return json.loads(engine_config_path().read_text(encoding="utf-8"))
     except (FileNotFoundError, json.JSONDecodeError):
         return {}
 
 
+def data_dir() -> Path:
+    """Data lokal PC (bukan di repo): cache kerja, profil browser (cookie situs), font, log worker."""
+    base = env("PT_DATA_DIR")
+    if base:
+        return Path(base)
+    root = os.environ.get("LOCALAPPDATA") or str(Path.home() / ".cache")
+    return Path(root) / "personal-translator"
+
+
 def _default_work_dir() -> Path:
-    base = os.environ.get("LOCALAPPDATA") or str(Path.home() / ".cache")
-    return Path(base) / "personal-translator" / "work"
+    return data_dir() / "work"
 
 
 @dataclass(frozen=True)

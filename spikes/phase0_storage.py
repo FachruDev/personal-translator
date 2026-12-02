@@ -1,11 +1,11 @@
 """Spike fase 0 (docs/worker-design.md §4.1, §11): apakah Neon Object Storage bisa dipakai
 sebagai jalur pertukaran data PC <-> Kaggle lewat URL presigned?
 
-Pakai interpreter venv collector:
-  collector\\.venv\\Scripts\\python.exe spikes\\phase0_storage.py pc
-  collector\\.venv\\Scripts\\python.exe spikes\\phase0_storage.py kaggle-push
-  collector\\.venv\\Scripts\\python.exe spikes\\phase0_storage.py kaggle-check
-  collector\\.venv\\Scripts\\python.exe spikes\\phase0_storage.py cleanup
+Pakai interpreter venv engine:
+  engine\\.venv\\Scripts\\python.exe spikes\\phase0_storage.py pc
+  engine\\.venv\\Scripts\\python.exe spikes\\phase0_storage.py kaggle-push
+  engine\\.venv\\Scripts\\python.exe spikes\\phase0_storage.py kaggle-check
+  engine\\.venv\\Scripts\\python.exe spikes\\phase0_storage.py cleanup
 
 Semua objek uji ada di bucket storage-private dengan prefix _spike/phase0/. Nilai secret tidak pernah dicetak.
 """
@@ -185,9 +185,9 @@ print(json.dumps(res), flush=True)
 
 
 def _kaggle_api():
-    sys.path.insert(0, str(ROOT / "collector"))
-    import kaggle_job  # noqa: E402  (memakai login dari .env, sama seperti collector)
-    return kaggle_job._api()
+    from pt.detect.kaggle_api import api  # login dari .env, sama dengan engine
+
+    return api()
 
 
 def cmd_kaggle_push() -> None:

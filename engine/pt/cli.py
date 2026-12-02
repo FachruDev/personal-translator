@@ -85,50 +85,40 @@ def cmd_fetch(a) -> int:
 
 
 def cmd_add(a) -> int:
-    from . import db
-    from .pipeline import intake
-    from .storage import Storage
-    from .worker import wake
+    from . import actions
 
-    conn = db.connect()
-    try:
-        if a.source:
-            if not (a.series and a.chapter):
-                print("--from butuh --series dan --chapter")
-                return 2
-            res = [intake.add_local(conn, Storage.from_settings(), Path(a.source), a.series, a.chapter,
-                                    title=a.title, site=a.site)]
-        else:
-            if not a.urls:
-                print("Isi URL chapter atau --from <folder/zip>")
-                return 2
-            if (a.series or a.chapter) and len(a.urls) > 1:
-                print("--series/--chapter hanya untuk satu URL")
-                return 2
-            res = []
-            for u in a.urls:
-                try:
-                    res.append(intake.add_url(conn, u, a.series, a.chapter, force=a.force))
-                except Exception as e:  # noqa: BLE001  (satu URL salah tidak menghentikan yang lain)
-                    res.append({"url": u, "error": config.redact(f"{type(e).__name__}: {e}")})
-    finally:
-        conn.close()
+    if a.source:
+        if not (a.series and a.chapter):
+            print("--from butuh --series dan --chapter")
+            return 2
+        res = [actions.import_local(a.source, a.series, a.chapter, title=a.title, site=a.site,
+                                    reasoning=a.reasoning)]
+    else:
+        if not a.urls:
+            print("Isi URL chapter atau --from <folder/zip>")
+            return 2
+        res = actions.add_urls(a.urls, a.series, a.chapter, force=a.force, reasoning=a.reasoning)
     for r in res:
         if r.get("error"):
             print(f"✗ {r['url']}: {r['error']}")
         else:
             print(f"{'✓' if r.get('queued') else '·'} {r.get('series')}/{r.get('chapter')} "
                   f"{'diantrekan' if r.get('queued') else r.get('note') or 'sudah ada di antrean'}")
-    wake()
     if a.run:
         return cmd_worker(argparse.Namespace(once=True, idle_poll=600))
     return 0 if all(not r.get("error") for r in res) else 1
 
 
 def cmd_worker(a) -> int:
-    from .worker import Worker
+    from . import worker
 
-    return Worker(once=a.once, idle_poll=a.idle_poll).run()
+    if getattr(a, "stop", False):
+        print("worker berhenti" if worker.request_stop() else "tidak ada worker yang berjalan / belum berhenti")
+        return 0
+    if getattr(a, "background", False):
+        print(worker.start_background())
+        return 0
+    return worker.Worker(once=a.once, idle_poll=a.idle_poll).run()
 
 
 def cmd_status(a) -> int:
@@ -139,44 +129,24 @@ def cmd_status(a) -> int:
 
 
 def cmd_retry(a) -> int:
-    from . import db, jobs
-    from .pipeline.context import find_chapter
-    from .worker import wake
+    from . import actions
 
-    conn = db.connect()
-    try:
-        cid = find_chapter(conn, a.chapter)
-        job = jobs.retry_chapter(conn, cid, db.owner_id(conn), a.stage)
-    finally:
-        conn.close()
-    print(f"{a.chapter}: diantrekan ulang dari tahap {a.stage}" if job else f"{a.chapter}: sudah ada job aktif")
-    wake()
+    r = actions.retry(a.chapter, a.stage, reasoning=a.reasoning, fresh=a.fresh)
+    if r["translations_cleared"]:
+        print(f"{r['translations_cleared']} terjemahan lama dikosongkan")
+    print(f"{a.chapter}: diantrekan ulang dari tahap {a.stage}" if r["queued"] else f"{a.chapter}: sudah ada job aktif")
     return 0
 
 
 def cmd_verify(a) -> int:
     """Buka browser tampil agar pemilik menyelesaikan verifikasi, lalu ulangi chapter yang menunggu verifikasi."""
-    from urllib.parse import urlparse
+    from . import actions
 
-    from . import db, jobs
-    from .collect.browser import open_for_verification
-    from .worker import wake
-
-    if not open_for_verification(a.url):
+    r = actions.verify_site(a.url)
+    if not r["ok"]:
         print("Verifikasi belum selesai (waktu habis).")
         return 1
-    host = urlparse(a.url).hostname
-    conn = db.connect()
-    try:
-        owner = db.owner_id(conn)
-        rows = conn.execute("SELECT id FROM chapters WHERE status = 'needs_verification' AND source_site = %s",
-                            (host,)).fetchall()
-        for r in rows:
-            jobs.retry_chapter(conn, r["id"], owner, "collect")
-    finally:
-        conn.close()
-    print(f"{len(rows)} chapter dari {host} diantrekan ulang.")
-    wake()
+    print(f"{r['requeued']} chapter dari {r['site']} diantrekan ulang.")
     return 0
 
 
@@ -226,11 +196,15 @@ def main(argv: list[str] | None = None) -> int:
     ad.add_argument("--site", help="situs asal (untuk --from), mis. toonz.to")
     ad.add_argument("--force", action="store_true", help="ulangi chapter yang sudah terbit")
     ad.add_argument("--run", action="store_true", help="langsung jalankan worker sampai antrean kosong")
+    ad.add_argument("--reasoning", choices=["default", "medium", "low", "high"],
+                    help="mode berpikir GLM untuk chapter ini (bawaan: config/engine.json)")
     ad.set_defaults(fn=cmd_add)
 
     w = sub.add_parser("worker", help="jalankan antrean")
     w.add_argument("--once", action="store_true", help="berhenti saat antrean kosong")
     w.add_argument("--idle-poll", type=int, default=600, help="detik antar-cek saat antrean kosong")
+    w.add_argument("--background", action="store_true", help="jalankan sebagai proses latar (log di folder data)")
+    w.add_argument("--stop", action="store_true", help="hentikan worker latar dengan rapi")
     w.set_defaults(fn=cmd_worker)
 
     s = sub.add_parser("status", help="ringkasan chapter, antrean, batch GPU, biaya")
@@ -240,6 +214,10 @@ def main(argv: list[str] | None = None) -> int:
     r = sub.add_parser("retry", help="ulangi chapter dari tahap tertentu")
     r.add_argument("chapter", help='"<seri>/<nomor>"')
     r.add_argument("--from", dest="stage", default="collect", choices=["collect", "detect", "translate", "publish"])
+    r.add_argument("--reasoning", choices=["default", "medium", "low", "high"],
+                   help="ganti mode berpikir chapter ini (pakai bersama --from translate --fresh)")
+    r.add_argument("--fresh", action="store_true",
+                   help="kosongkan terjemahan lama dulu (tanpa ini, terjemahan di DB dipakai ulang sebagai cache)")
     r.set_defaults(fn=cmd_retry)
 
     v = sub.add_parser("verify", help="buka browser untuk verifikasi anti-bot situs, lalu ulangi chapter-nya")

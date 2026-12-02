@@ -21,7 +21,12 @@ class ChapterCtx:
     number: object
     source_url: str | None
     glossary: dict
+    meta: dict = field(default_factory=dict)
     pages: list[dict] = field(default_factory=list)  # baris pages, urut idx
+
+    def option(self, key: str):
+        """Opsi per chapter (chapters.meta.options), mis. reasoning."""
+        return (self.meta.get("options") or {}).get(key)
 
     @property
     def label(self) -> str:
@@ -43,13 +48,13 @@ class ChapterCtx:
 
 def load(conn, chapter_id) -> ChapterCtx:
     r = conn.execute(
-        """SELECT c.id, c.owner_id, c.series_id, c.number, c.source_url, s.slug, s.title, s.glossary
+        """SELECT c.id, c.owner_id, c.series_id, c.number, c.source_url, c.meta, s.slug, s.title, s.glossary
            FROM chapters c JOIN series s ON s.id = c.series_id WHERE c.id = %s""", (chapter_id,)).fetchone()
     if not r:
         raise LookupError(f"chapter {chapter_id} tidak ada")
     ctx = ChapterCtx(id=str(r["id"]), owner_id=str(r["owner_id"]), series_id=str(r["series_id"]),
                      series_slug=r["slug"], series_title=r["title"], number=r["number"],
-                     source_url=r["source_url"], glossary=r["glossary"] or {})
+                     source_url=r["source_url"], glossary=r["glossary"] or {}, meta=r["meta"] or {})
     ctx.pages = conn.execute("SELECT * FROM pages WHERE chapter_id = %s ORDER BY idx", (chapter_id,)).fetchall()
     return ctx
 
@@ -68,6 +73,33 @@ def find_chapter(conn, ref: str) -> str:
     if not row:
         raise LookupError(f"chapter tidak ditemukan: {ref}")
     return str(row["id"])
+
+
+CHAPTER_OPTIONS = {"reasoning": (None, "default", "low", "medium", "high")}
+
+
+def set_option(conn, chapter_id, key: str, value) -> None:
+    """Simpan opsi per chapter (dipakai tahap berikutnya), mis. reasoning=low. value None/"default" = hapus."""
+    import json
+
+    if key not in CHAPTER_OPTIONS or value not in CHAPTER_OPTIONS[key]:
+        raise ValueError(f"opsi tidak dikenal: {key}={value!r}")
+    if value in (None, "default"):
+        conn.execute("UPDATE chapters SET meta = meta #- %s WHERE id = %s", (["options", key], chapter_id))
+    else:
+        conn.execute("""UPDATE chapters SET meta = jsonb_set(jsonb_set(meta, '{options}',
+                          coalesce(meta->'options', '{}'::jsonb)), %s, %s::jsonb) WHERE id = %s""",
+                     (["options", key], json.dumps(value), chapter_id))
+
+
+def reset_translations(conn, chapter_id) -> int:
+    """Kosongkan hasil GLM chapter (posisi region tetap) agar translate berikutnya memanggil GLM dari awal."""
+    rows = conn.execute(
+        """UPDATE regions SET category = NULL, source_text = NULL, translated_text = NULL,
+                  translated_before_polish = NULL, polished = false, translate = NULL, model = NULL,
+                  updated_at = now()
+           WHERE page_id IN (SELECT id FROM pages WHERE chapter_id = %s) RETURNING id""", (chapter_id,)).fetchall()
+    return len(rows)
 
 
 def page_name(idx: int) -> str:

@@ -94,7 +94,8 @@ def run(conn, st: Storage, ctx: ChapterCtx, job: dict, log=print) -> dict:
     cfg = settings()
     provider = job["payload"].get("provider") or cfg["provider"]
     model = job["payload"].get("model") or cfg["glm_model"]
-    reasoning = job["payload"].get("reasoning") or cfg.get("reasoning")  # None = default (hasil 9/10)
+    # urutan: payload job > opsi chapter > config/engine.json; None = default (hasil 9/10)
+    reasoning = job["payload"].get("reasoning") or ctx.option("reasoning") or cfg.get("reasoning")
     cats = set(ctx.glossary.get("translate") or DEFAULT_TRANSLATE)
 
     det = load_det(st, ctx)

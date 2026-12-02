@@ -31,7 +31,7 @@ EXT_BY_TYPE = {
 
 
 def profile_dir() -> Path:
-    return Path(config.env("BROWSER_PROFILE_DIR") or (config.ROOT / "collector" / ".browser-profile")).expanduser()
+    return Path(config.env("BROWSER_PROFILE_DIR") or (config.data_dir() / "browser-profile")).expanduser()
 
 
 class ChallengeError(RuntimeError):

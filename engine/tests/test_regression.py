@@ -64,9 +64,12 @@ def _pixels(img_or_bytes) -> bytes:
 
 @pytest.fixture(scope="module")
 def legacy():
-    sys.path.insert(0, str(ROOT / "collector"))
+    sys.path.insert(0, str(ROOT / "legacy" / "collector"))
     import glm_stage  # noqa: E402
 
+    from pt.translate.render import font_dir
+
+    glm_stage.FONT_DIR = font_dir()  # font yang sama dengan engine baru (tanpa unduh ulang)
     return glm_stage
 
 

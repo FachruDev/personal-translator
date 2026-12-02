@@ -100,7 +100,7 @@ def _read_images(src: Path) -> list[tuple[str, bytes]]:
     items = []
     if src.is_dir():
         for p in src.iterdir():
-            if p.suffix.lower() in IMG_EXT:
+            if p.is_file() and p.suffix.lower() in IMG_EXT and p.stat().st_size <= 40_000_000:
                 items.append((p.name, p.read_bytes()))
     elif zipfile.is_zipfile(src):
         with zipfile.ZipFile(src) as z:

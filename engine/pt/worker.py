@@ -31,6 +31,24 @@ def wake_file() -> Path:
     return config.settings().work_dir / "wake"
 
 
+def stop_file() -> Path:
+    return config.settings().work_dir / "stop"
+
+
+def request_stop() -> bool:
+    """Minta worker latar berhenti dengan rapi (job yang sedang jalan dikembalikan ke antrean)."""
+    if not is_running():
+        return False
+    p = stop_file()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(str(time.time()), encoding="utf-8")
+    for _ in range(30):
+        time.sleep(1)
+        if not is_running():
+            return True
+    return False
+
+
 def wake() -> None:
     """Bangunkan worker yang sedang menunggu (dipanggil `pt add`)."""
     p = wake_file()
@@ -64,6 +82,71 @@ class WorkerLock:
             self.fh = None
             return False
 
+    def release(self) -> None:
+        if not self.fh:
+            return
+        try:
+            if os.name == "nt":
+                import msvcrt
+
+                self.fh.seek(0)
+                msvcrt.locking(self.fh.fileno(), msvcrt.LK_UNLCK, 1)
+        except OSError:
+            pass
+        self.fh.close()
+        self.fh = None
+
+
+def log_file() -> Path:
+    return config.data_dir() / "worker.log"
+
+
+def is_running() -> bool:
+    lock = WorkerLock()
+    if lock.acquire():
+        lock.release()
+        return False
+    return True
+
+
+def start_background() -> dict:
+    """Jalankan `pt worker` sebagai proses latar terpisah (tanpa jendela), log ke <data>/worker.log."""
+    import subprocess
+    import sys
+
+    if is_running():
+        return {"started": False, "running": True, "log": str(log_file())}
+    lf = log_file()
+    lf.parent.mkdir(parents=True, exist_ok=True)
+    if lf.exists() and lf.stat().st_size > 5_000_000:
+        lf.replace(lf.with_suffix(".log.1"))
+    flags = 0
+    if os.name == "nt":
+        flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
+    env = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1"}
+    cmd = [sys.executable, "-m", "pt.cli", "worker"]
+    with open(lf, "a", encoding="utf-8") as out:
+        kw = dict(stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, close_fds=True,
+                  cwd=str(config.ROOT), env=env)
+        try:
+            # Keluar dari "job object" induk (mis. Claude desktop): tanpa ini Windows ikut mematikan worker saat
+            # aplikasi induk ditutup (terjadi pada ch-18: worker mati di tengah translate).
+            subprocess.Popen(cmd, creationflags=flags | getattr(subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0), **kw)
+        except OSError:  # job object induk tidak mengizinkan breakaway -> tetap jalan, tapi ikut induk
+            subprocess.Popen(cmd, creationflags=flags, **kw)
+    for _ in range(20):  # tunggu sampai worker memegang kunci
+        time.sleep(0.5)
+        if is_running():
+            return {"started": True, "running": True, "log": str(lf)}
+    return {"started": True, "running": False, "log": str(lf), "note": "worker belum terlihat berjalan; cek log"}
+
+
+def tail_log(lines: int = 40) -> list[str]:
+    try:
+        return log_file().read_text(encoding="utf-8", errors="replace").splitlines()[-lines:]
+    except FileNotFoundError:
+        return []
+
 
 def run_job(st: Storage, job: dict, log) -> None:
     conn = db.LiveConn()
@@ -93,19 +176,23 @@ class Worker:
         self.once, self.idle_poll, self.active_poll, self.batch_poll = once, idle_poll, active_poll, batch_poll
         self.policy = policy or gpu.BatchPolicy()
         self._backend = backend
+        self._backends: dict = {}
         self.log = log or (lambda m: print(f"{_ts()} {m}", flush=True))
         self.pool = ThreadPoolExecutor(sum(LIMITS.values()))
         self.running: dict[str, list[tuple[dict, Future]]] = {k: [] for k in LIMITS}
         self._last_batch_poll = 0.0
         self._stop = threading.Event()
 
-    @property
-    def backend(self):
-        if self._backend is None:
-            from .detect.kaggle_api import KaggleBackend
+    def backend_for(self, name: str | None = None):
+        """Backend GPU: override (tes) > per nama batch > config/engine.json "gpu_backend"."""
+        if self._backend is not None:
+            return self._backend
+        from .detect.backends import default_backend_name, get_backend
 
-            self._backend = KaggleBackend()
-        return self._backend
+        name = name or default_backend_name()
+        if name not in self._backends:
+            self._backends[name] = get_backend(name)
+        return self._backends[name]
 
     # ------------------------------------------------------------------ langkah loop
     def _reap(self) -> None:
@@ -127,14 +214,14 @@ class Worker:
             if time.time() - self._last_batch_poll >= self.batch_poll:
                 self._last_batch_poll = time.time()
                 try:
-                    return gpu.poll(self.conn, self.st, self.backend, b, log=self.log) == "running"
+                    return gpu.poll(self.conn, self.st, self.backend_for(b["backend"]), b, log=self.log) == "running"
                 except Exception as e:  # noqa: BLE001  (jaringan/Kaggle sementara) -> coba lagi nanti
                     self.log(config.redact(f"batch: gagal memeriksa ({type(e).__name__}: {e})"[:300]))
             return True
         queued = gpu.queued_detect(self.conn)
         if gpu.should_start(queued, gpu.collecting_count(self.conn), self.policy):
             try:
-                gpu.start(self.conn, self.st, self.backend, gpu.pick(queued, self.policy), log=self.log)
+                gpu.start(self.conn, self.st, self.backend_for(), gpu.pick(queued, self.policy), log=self.log)
                 self._last_batch_poll = time.time()
                 return True
             except Exception as e:  # noqa: BLE001
@@ -172,6 +259,8 @@ class Worker:
         end = time.time() + limit
         while time.time() < end and not self._stop.is_set():
             time.sleep(1)
+            if stop_file().exists():
+                return
             if wf.exists() and wf.stat().st_mtime != seen:
                 self.log("dibangunkan")
                 return
@@ -182,6 +271,7 @@ class Worker:
         if not lock.acquire():
             self.log("Worker lain sudah berjalan di PC ini.")
             return 3
+        stop_file().unlink(missing_ok=True)
         self.st = Storage.from_settings()
         self.conn = db.LiveConn()
         n = jobs.requeue_expired(self.conn)
@@ -189,6 +279,11 @@ class Worker:
         threading.Thread(target=self._heartbeat_loop, daemon=True).start()
         try:
             while not self._stop.is_set():
+                if stop_file().exists():
+                    stop_file().unlink(missing_ok=True)
+                    self.log("diminta berhenti; job yang sedang berjalan dikembalikan ke antrean")
+                    self._release_own()
+                    return 0
                 try:
                     self._reap()
                     self._dispatch()

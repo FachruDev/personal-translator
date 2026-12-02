@@ -21,7 +21,7 @@ FONTS = {
 
 
 def font_dir() -> Path:
-    return Path(config.env("PT_FONT_DIR") or config.ROOT / "collector" / "fonts")
+    return Path(config.env("PT_FONT_DIR") or config.data_dir() / "fonts")
 
 
 def _font_path(kind: str) -> Path | None:

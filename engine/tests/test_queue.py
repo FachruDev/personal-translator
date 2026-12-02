@@ -149,6 +149,18 @@ def test_live_conn_reconnects(schema):
         finally:
             killer.close()
         assert lc.execute("SELECT 3 AS x").fetchone()["x"] == 3
+        # diputus server tepat sebelum dipakai, masih dalam batas max_idle_s (kasus monitor ch-18)
+        lc2 = db.LiveConn(max_idle_s=3600)
+        try:
+            pid2 = lc2.execute("SELECT pg_backend_pid() AS p").fetchone()["p"]
+            k2 = db.connect()
+            try:
+                k2.execute("SELECT pg_terminate_backend(%s)", (pid2,))
+            finally:
+                k2.close()
+            assert lc2.execute("SELECT 5 AS x").fetchone()["x"] == 5
+        finally:
+            lc2.close()
         with lc.transaction():
             lc.execute("SELECT 4")
     finally:
@@ -257,3 +269,34 @@ def test_full_pipeline_through_worker(conn, tmp_path, monkeypatch):
     assert w2.run() == 0
     assert len(calls) == n_before
     assert conn.execute("SELECT status FROM chapters WHERE id = %s", (ch["id"],)).fetchone()["status"] == "published"
+
+
+def test_chapter_option_and_reset(conn):
+    from pt.pipeline.context import load, reset_translations, set_option
+
+    owner, cid = _mk_chapter(conn, 7)
+    set_option(conn, cid, "reasoning", "low")
+    assert load(conn, cid).option("reasoning") == "low"
+    set_option(conn, cid, "reasoning", "medium")
+    assert load(conn, cid).option("reasoning") == "medium"
+    set_option(conn, cid, "reasoning", "default")
+    assert load(conn, cid).option("reasoning") is None
+    with pytest.raises(ValueError):
+        set_option(conn, cid, "reasoning", "turbo")
+    pid = conn.execute("INSERT INTO pages (chapter_id, idx, raw_key) VALUES (%s, 1, 'k') RETURNING id",
+                       (cid,)).fetchone()["id"]
+    conn.execute("""INSERT INTO regions (page_id, region_key, ord, bbox, label, category, translated_text, polished)
+                    VALUES (%s, '1:text_bubble:0,0,1,1', 1, '{0,0,1,1}', 'text_bubble', 'speech', 'halo', true)""",
+                 (pid,))
+    assert reset_translations(conn, cid) == 1
+    r = conn.execute("SELECT category, translated_text, polished, bbox FROM regions WHERE page_id = %s",
+                     (pid,)).fetchone()
+    assert r["category"] is None and r["translated_text"] is None and not r["polished"] and r["bbox"] == [0, 0, 1, 1]
+
+
+def test_glossary_validation():
+    from pt import actions
+
+    for bad in ({"nama": []}, {"names": "Kiryong"}, {"translate": ["dialog"]}):
+        with pytest.raises(ValueError):
+            actions.glossary_set("seri-apa-saja", bad)

@@ -85,8 +85,8 @@ def test_settings_repr_has_no_secret(monkeypatch):
 @pytest.mark.skipif(not (LEGACY_LIB / SERIES / "ch-016" / "det.json").exists(), reason="library lama tidak ada")
 @pytest.mark.parametrize("ch", ["ch-015", "ch-016"])
 def test_page_regions_identical_to_legacy(ch):
-    """D6: urutan & ID prompt harus sama persis dengan collector/glm_stage.py."""
-    sys.path.insert(0, str(ROOT / "collector"))
+    """D6: urutan & ID prompt harus sama persis dengan legacy/collector/glm_stage.py."""
+    sys.path.insert(0, str(ROOT / "legacy" / "collector"))
     import glm_stage  # noqa: E402
 
     det = json.loads((LEGACY_LIB / SERIES / ch / "det.json").read_text(encoding="utf-8"))
@@ -95,3 +95,34 @@ def test_page_regions_identical_to_legacy(ch):
     cache = json.loads((LEGACY_LIB / SERIES / ch / "glm_cache.json").read_text(encoding="utf-8"))
     ids = {r["id"] for p, info in det.items() for r in page_regions(p, info)}
     assert set(cache) <= ids  # setiap entri cache lama punya region pasangannya
+
+
+def test_colab_backend_writes_script(tmp_path, monkeypatch):
+    from pt.detect.backends import ColabBackend, get_backend
+
+    monkeypatch.setenv("PT_DATA_DIR", str(tmp_path))
+    b = ColabBackend()
+    assert b.push("print('halo')") is None
+    assert (tmp_path / "colab" / "colab_run.py").read_text(encoding="utf-8") == "print('halo')"
+    assert b.status() == ("running", "") and "colab_run.py" in b.describe()
+    with pytest.raises(ValueError):
+        get_backend("gpu-lain")
+
+
+def test_engine_config_location(monkeypatch, tmp_path):
+    f = tmp_path / "e.json"
+    f.write_text('{"reasoning": "low"}', encoding="utf-8")
+    monkeypatch.setenv("PT_ENGINE_CONFIG", str(f))
+    assert config.engine_options() == {"reasoning": "low"}
+    monkeypatch.delenv("PT_ENGINE_CONFIG")
+    assert config.engine_config_path().parts[-2:] == ("config", "engine.json")
+
+
+def test_mcp_tools_registered():
+    import asyncio
+
+    from pt import mcp_server
+
+    names = {t.name for t in asyncio.run(mcp_server.mcp.list_tools())}
+    assert {"add_chapters", "import_chapter", "status", "retry", "verify_site", "library", "glossary_get",
+            "glossary_set", "worker_control"} <= names

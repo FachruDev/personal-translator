@@ -1,0 +1,132 @@
+"""Server MCP `personal-translator` untuk Claude desktop (pengganti collector/server.py).
+
+Lapisan tipis: setiap tool memanggil `pt.actions` / `pt.status` / `pt.worker` (logika sama dengan CLI `pt`).
+stdout milik protokol MCP, jadi semua log diarahkan ke stderr. Pekerjaan berat berjalan di proses worker
+terpisah (`pt worker`), yang dinyalakan otomatis bila belum berjalan.
+
+Jalankan: <venv>\\Scripts\\python.exe -m pt.mcp_server
+"""
+
+from __future__ import annotations
+
+import contextlib
+import sys
+
+from mcp.server.fastmcp import FastMCP
+
+from . import actions, config
+from . import status as status_mod
+from . import worker
+
+mcp = FastMCP("personal-translator")
+
+
+def _log(msg: str) -> None:
+    print(msg, file=sys.stderr, flush=True)
+
+
+def _safe(fn, *a, **kw) -> dict:
+    try:
+        with contextlib.redirect_stdout(sys.stderr):
+            res = fn(*a, **kw)
+        return res if isinstance(res, dict) else {"ok": True, "result": res}
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "error": config.redact(f"{type(e).__name__}: {e}")}
+
+
+def _ensure_worker() -> dict:
+    with contextlib.redirect_stdout(sys.stderr):
+        return worker.start_background()
+
+
+@mcp.tool()
+def add_chapters(urls: list[str], series: str | None = None, chapter: str | None = None, force: bool = False,
+                 reasoning: str | None = None) -> dict:
+    """Tambahkan satu atau banyak URL chapter komik (boleh dari situs berbeda). Semuanya diproses otomatis:
+    ambil gambar -> deteksi & hapus teks (GPU Kaggle, satu batch) -> terjemah GLM -> koreksi -> terbit.
+    series/chapter: isi manual hanya bila URL tidak bisa ditebak (satu URL saja). force=True: ulangi chapter yang
+    sudah terbit. reasoning: mode berpikir GLM untuk chapter ini ("default", "medium", "low"); kosong = bawaan.
+    Pantau dengan tool `status`."""
+    res = _safe(lambda: {"ok": True, "chapters": actions.add_urls(urls, series, chapter, force, reasoning)})
+    if res.get("ok"):
+        res["worker"] = _ensure_worker()
+    return res
+
+
+@mcp.tool()
+def import_chapter(path: str, series: str, chapter: str, title: str | None = None, site: str | None = None,
+                   reasoning: str | None = None) -> dict:
+    """Impor chapter dari folder atau .zip gambar di PC (untuk situs yang tidak bisa diambil otomatis), lalu
+    lanjut otomatis ke deteksi, terjemah, dan terbit. Gambar diurutkan menurut nama (Page_2 sebelum Page_10);
+    gambar kecil (thumbnail/ikon) dilewati."""
+    res = _safe(actions.import_local, path, series, chapter, title=title, site=site, reasoning=reasoning, log=_log)
+    if res.get("chapter_id"):
+        res["worker"] = _ensure_worker()
+    return res
+
+
+@mcp.tool()
+def status(include_published: bool = False) -> dict:
+    """Ringkasan: status tiap chapter, antrean job, batch GPU terakhir, kejadian/error terbaru, biaya."""
+    def run():
+        s = status_mod.summary(include_published=include_published)
+        return {"ok": True, "text": status_mod.render(s), "worker_running": worker.is_running()}
+    return _safe(run)
+
+
+@mcp.tool()
+def retry(chapter: str, from_stage: str = "collect", reasoning: str | None = None, fresh: bool = False) -> dict:
+    """Ulangi chapter "<seri>/<nomor>" mulai dari tahap collect | detect | translate | publish.
+    Untuk menerjemahkan ulang dengan mode berpikir lain: from_stage="translate", reasoning="low", fresh=True
+    (fresh mengosongkan terjemahan lama; tanpa itu terjemahan di DB dipakai ulang)."""
+    res = _safe(actions.retry, chapter, from_stage, reasoning=reasoning, fresh=fresh)
+    if res.get("queued"):
+        res["worker"] = _ensure_worker()
+    return res
+
+
+@mcp.tool()
+def verify_site(url: str) -> dict:
+    """Situs meminta verifikasi anti-bot (status needs_verification): membuka jendela browser di PC; PEMILIK yang
+    mengklik verifikasinya (maks 5 menit). Setelah lolos, chapter dari situs itu diulang otomatis."""
+    res = _safe(actions.verify_site, url)
+    if res.get("ok"):
+        res["worker"] = _ensure_worker()
+    return res
+
+
+@mcp.tool()
+def library() -> dict:
+    """Daftar seri dan chapter beserta status dan jumlah halaman."""
+    return _safe(lambda: {"ok": True, "series": actions.library()})
+
+
+@mcp.tool()
+def glossary_get(series: str) -> dict:
+    """Glosarium seri (names, style, terms, notes, translate) yang dipakai GLM."""
+    return _safe(lambda: {"ok": True, "glossary": actions.glossary_get(series)})
+
+
+@mcp.tool()
+def glossary_set(series: str, glossary: dict) -> dict:
+    """Ganti glosarium seri. Kunci: names (list nama tokoh), style (gaya bahasa), terms (dict istilah tetap),
+    notes (sinopsis), translate (list kategori yang diterjemahkan). Berlaku untuk chapter yang diterjemahkan
+    setelah ini."""
+    return _safe(actions.glossary_set, series, glossary)
+
+
+@mcp.tool()
+def worker_control(action: str = "start", lines: int = 40) -> dict:
+    """action="start": nyalakan worker latar bila belum berjalan; "stop": hentikan dengan rapi;
+    "log": baris terakhir log worker."""
+    if action == "start":
+        return _safe(_ensure_worker)
+    if action == "stop":
+        return _safe(lambda: {"ok": True, "stopped": worker.request_stop()})
+    if action == "log":
+        return {"ok": True, "running": worker.is_running(), "log": worker.tail_log(max(1, min(lines, 400)))}
+    return {"ok": False, "error": "action harus 'start', 'stop', atau 'log'"}
+
+
+if __name__ == "__main__":
+    mcp.run()

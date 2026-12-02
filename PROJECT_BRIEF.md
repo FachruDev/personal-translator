@@ -149,26 +149,29 @@ Syarat: PC pemilik menyala selama proses (untuk collector dan orchestrator). Pro
 
 ```
 personal-translator/            (git, branch: development)
-├─ collector/
-│  ├─ core.py          collector Playwright, library index
-│  ├─ server.py        server MCP lokal (FastMCP, mcp>=1.2,<2)
-│  ├─ cli.py           CLI collector
-│  ├─ kaggle_job.py    unggah/jalankan/pantau Kaggle, lanjut ke GLM
-│  ├─ glm_stage.py     Stage 2: GLM, polish, layout, render
-│  ├─ glm_jobs.py      thread latar untuk compare/run GLM
-│  ├─ config.json      {"provider": "neon", "glm_model": "glm-5-3-flash"}
-│  └─ requirements.txt
-├─ colab/
-│  ├─ stage1.py        Stage 1 (RT-DETR + LaMa) untuk Kaggle/Colab
-│  ├─ pipeline.py      pipeline lama (VLM/LLM/NLLB), referensi saja
-│  └─ translate.ipynb  cadangan manual Google Colab
-├─ setup.ps1, move-to-drive.ps1, README.md
-└─ .env                (tidak di-commit)
+├─ engine/                      paket Python `pt` (venv: engine/.venv)
+│  ├─ pt/cli.py, actions.py     CLI `pt` + aksi bersama CLI/MCP
+│  ├─ pt/mcp_server.py          server MCP `personal-translator` (FastMCP, mcp>=1.2,<2)
+│  ├─ pt/worker.py, jobs.py     worker antrean + job di Neon Postgres
+│  ├─ pt/collect/               Playwright + adapter per situs
+│  ├─ pt/detect/                Stage 1: stage1.py, batch GPU, kernel_runner, backend kaggle/colab
+│  ├─ pt/translate/             Stage 2: prompts (dibekukan), llm, glm, render
+│  ├─ pt/pipeline/              intake, collect, translate, publish per chapter
+│  └─ tests/                    unit, integrasi (skema DB sementara), regresi ch-15/16
+├─ db/migrations/               skema SQL bernomor
+├─ config/engine.json           {"provider": "neon", "glm_model": "glm-5-3-flash", "gpu_backend": "kaggle"}
+├─ colab/translate.ipynb        cadangan manual Stage 1
+├─ legacy/                      kode lama (collector, pipeline v1–v3) untuk tes regresi
+├─ docs/worker-design.md, spikes/, setup.ps1, README.md
+└─ .env                         (tidak di-commit)
 ```
 
-Tool MCP yang ada: `collect_chapter`, `collect_chapters`, `list_library`, `library_location`, `kaggle_submit`, `kaggle_check`, `kaggle_account`, `glm_compare`, `glm_run`, `glm_status`.
+Tool MCP: `add_chapters`, `import_chapter`, `status`, `retry`, `verify_site`, `library`, `glossary_get`,
+`glossary_set`, `worker_control`.
 
-Layout library sementara (per chapter): `<series>/ch-XXX/{manifest.json, raw/, clean/, det.json, id/, glm_cache.json, translations.json}`; `library.json` di akar. Status: `collected → queued → detected → translated`.
+Data: Neon Postgres (`series`, `chapters`, `pages`, `regions`, `jobs`, `gpu_batches`, `usage`, …) + Neon Object
+Storage `storage-private` (`{owner}/{seri}/{nomor}/{raw|clean|out}/NNN.webp`). Data lokal PC (profil browser,
+font, cache, log) di `%LOCALAPPDATA%\personal-translator`. Google Drive tidak lagi dipakai engine.
 
 ## 8. Rancangan data (target)
 

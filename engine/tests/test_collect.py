@@ -1,4 +1,4 @@
-"""pt.collect harus memilih gambar & menebak URL persis seperti collector/core.py."""
+"""pt.collect harus memilih gambar & menebak URL persis seperti legacy/collector/core.py."""
 
 import sys
 from pathlib import Path
@@ -9,7 +9,7 @@ from pt.collect.adapters import ComixAdapter, GenericAdapter, adapter_for
 from pt.collect.urls import parse_chapter_url, source_slug
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "collector"))
+sys.path.insert(0, str(ROOT / "legacy" / "collector"))
 import core as legacy  # noqa: E402
 
 URLS = [

@@ -33,10 +33,14 @@ def connect(autocommit: bool = True) -> psycopg.Connection:
             raise ValueError("PT_DB_SCHEMA hanya boleh huruf, angka, dan _")
         url = url.replace("-pooler.", ".", 1)
         extra["options"] = f"-c search_path={schema},public"
+    # TCP keepalive: Neon kadang memutus koneksi tanpa memberi tahu klien. Tanpa keepalive, query berikutnya
+    # menunggu jawaban SELAMANYA (terjadi di ch-18: translate macet 3,5 jam). Dengan ini koneksi mati
+    # terdeteksi dalam ±1 menit lalu menjadi OperationalError yang bisa ditangani (sambung ulang / retry job).
+    keepalive = {"keepalives": 1, "keepalives_idle": 30, "keepalives_interval": 10, "keepalives_count": 3}
     try:
         return psycopg.connect(url, autocommit=autocommit, row_factory=dict_row,
                                prepare_threshold=None, connect_timeout=20,
-                               application_name="pt-engine", **extra)
+                               application_name="pt-engine", **keepalive, **extra)
     except psycopg.Error as e:
         raise RuntimeError(config.redact(f"Gagal terhubung ke database: {e}")) from None
 
@@ -73,7 +77,18 @@ class LiveConn:
         self._c = connect()
 
     def execute(self, *a, **kw):
-        return self._get().execute(*a, **kw)
+        """Di luar transaksi: bila koneksi ternyata putus (Neon kadang menutupnya < max_idle_s), sambung ulang
+        lalu coba SEKALI lagi. Perintah engine idempoten (upsert/update per kunci), jadi aman diulang."""
+        c = self._get()
+        if c.info.transaction_status != 0:  # di dalam transaksi: jangan diulang diam-diam
+            return c.execute(*a, **kw)
+        try:
+            return c.execute(*a, **kw)
+        except psycopg.OperationalError:
+            if not (c.closed or c.broken):
+                raise
+            self._replace()
+            return self._c.execute(*a, **kw)
 
     def cursor(self, *a, **kw):
         return self._get().cursor(*a, **kw)

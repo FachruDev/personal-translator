@@ -397,7 +397,7 @@ yang sama dengan CLI; tidak ada logika di lapisan MCP.
 | 1. Fondasi ✅ | `engine/` + pyproject, config/redact, db + migrasi `0001`, storage, `pt init`, `pt import-library`, `pt check` | selesai 2 Des 2026 — lihat §11.1 |
 | 2. Pindah engine ✅ | collect/detect/translate/render ke modul `pt` tanpa ubah perilaku; tes §10.1–10.2 | selesai 2 Des 2026 — lihat §11.2 |
 | 3. Antrean ✅ | `jobs`, worker, lease, retry, batch runner Kaggle via storage, `pt add/status/retry/verify` | selesai 2 Des 2026 — lihat §11.3 (uji dengan impor lokal; comix.to menunggu verifikasi pemilik) |
-| 4. MCP & bersih-bersih | MCP baru, setup.ps1 baru, `legacy/` dihapus, README diperbarui | alur lengkap dari chat Claude; tidak ada lagi state di file JSON/Drive |
+| 4. MCP & bersih-bersih ✅ | MCP baru, setup.ps1 baru, kode lama ke `legacy/`, README diperbarui | selesai 2 Des 2026 — lihat §11.4 (uji dari chat Claude setelah setup) |
 | 5. Adapter situs | adapter `generic`, `zipimport`, adapter kedua (mis. toonz via `pt verify`) | 10 link dari ≥2 situs dalam satu `pt add` |
 
 Setelah fase 4, web Next.js (roadmap no. 2) bisa dibangun di atas skema ini tanpa menyentuh engine.
@@ -464,6 +464,27 @@ Setelah fase 4, web Next.js (roadmap no. 2) bisa dibangun di atas skema ini tanp
   mendapat URL GET/PUT per objek berumur 12 jam (tidak bisa list/hapus); kernel privat; impor zip memakai nama
   berkas hanya untuk urutan (tidak ada zip-slip) dan membatasi 40 MB per gambar; kolom SQL dinamis hanya dari
   daftar tetap; nama skema uji divalidasi.
+
+### 11.4 Catatan hasil fase 4
+
+- `pt.actions`: aksi bersama CLI dan MCP (add, import, retry, verify, library, glosarium). `pt.mcp_server`:
+  9 tool tipis di atasnya; worker latar dinyalakan otomatis (`worker.start_background`, tanpa jendela, log di
+  `<data>/worker.log`), berhenti rapi lewat `pt worker --stop` / tool `worker_control`.
+- Konfigurasi non-rahasia pindah ke `config/engine.json`; data lokal PC ke `%LOCALAPPDATA%\personal-translator`
+  (`browser-profile` — disalin dari `collector/.browser-profile` agar cookie verifikasi tetap — `fonts`, `work`,
+  `colab`). Tidak ada lagi state engine di file JSON repo atau Google Drive.
+- Mode berpikir GLM: `config/engine.json` `"reasoning"` (bawaan: default), per chapter `pt add --reasoning` /
+  `pt retry --from translate --reasoning low --fresh` (`--fresh` mengosongkan terjemahan lama, kalau tidak
+  terjemahan di DB dipakai ulang sebagai cache).
+- Backend GPU dipilih lewat `"gpu_backend"`: `kaggle` (otomatis) atau `colab` (manual: worker menulis
+  `colab_run.py`, notebook `colab/translate.ipynb` menjalankannya; hasil dideteksi lewat storage).
+- `setup.ps1` baru: `engine/.venv`, Chromium, salin data lokal lama, `pt init`, daftar MCP
+  (`python -m pt.mcp_server`); `-Autostart` mendaftarkan worker di Task Scheduler (opsional, belum dijalankan).
+- Kode lama dipindah ke `legacy/` (bukan dihapus) karena tes regresi membandingkan dengannya.
+- Audit keamanan: MCP hanya memanggil aksi tervalidasi (glosarium: kunci/tipe/ukuran; opsi chapter: daftar tetap;
+  URL hanya http/https); proses worker dijalankan tanpa shell dengan argumen tetap; impor folder kini juga
+  membatasi 40 MB per gambar; config Claude tidak memuat secret (`.env` dibaca saat runtime); skrip Colab berisi
+  URL presigned 12 jam (diperingatkan di notebook, disimpan di folder data lokal).
 
 ## 12. Keputusan yang masih perlu pemilik
 

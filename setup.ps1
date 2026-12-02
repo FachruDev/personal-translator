@@ -1,78 +1,110 @@
-# Setup sekali jalan untuk collector personal-translator (Windows)
-# Jalankan di PowerShell dari folder ini:
+# Setup sekali jalan engine personal-translator (Windows).
+# Jalankan di PowerShell dari folder repo:
 #   powershell -ExecutionPolicy Bypass -File .\setup.ps1
-# Opsional: -LibraryDir "G:\My Drive\personal-translator\library"
+# Opsi:
+#   -NoRegister   jangan ubah config Claude desktop (hanya pasang engine)
+#   -Autostart    daftarkan worker agar berjalan otomatis saat login Windows (Task Scheduler)
+#   -RemoveAutostart  hapus pendaftaran autostart
 
 param(
-    [string]$LibraryDir = ""
+    [switch]$NoRegister,
+    [switch]$Autostart,
+    [switch]$RemoveAutostart
 )
 
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
-$Collector = Join-Path $Root "collector"
-$Venv = Join-Path $Collector ".venv"
+$Engine = Join-Path $Root "engine"
+$Venv = Join-Path $Engine ".venv"
 $Py = Join-Path $Venv "Scripts\python.exe"
+$Pyw = Join-Path $Venv "Scripts\pythonw.exe"
+$TaskName = "personal-translator worker"
 
-Write-Host "== 1. Virtualenv Python ==" -ForegroundColor Cyan
+if ($RemoveAutostart) {
+    Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
+    Write-Host "Autostart worker dihapus." -ForegroundColor Green
+    exit 0
+}
+
+Write-Host "== 1. Virtualenv engine ==" -ForegroundColor Cyan
 if (-not (Test-Path $Py)) {
     python -m venv $Venv
 }
+& $Py -c "import sys; assert sys.version_info >= (3, 11), 'Butuh Python 3.11+'"
 & $Py -m pip install --upgrade pip -q
-& $Py -m pip install -r (Join-Path $Collector "requirements.txt") -q
+& $Py -m pip install -q -e "$Engine[collect,kaggle,dev]"
 
 Write-Host "== 2. Browser Chromium untuk Playwright ==" -ForegroundColor Cyan
 & $Py -m playwright install chromium
 
-Write-Host "== 3. Lokasi library (hasil gambar) ==" -ForegroundColor Cyan
-if (-not $LibraryDir) {
-    foreach ($d in Get-PSDrive -PSProvider FileSystem) {
-        foreach ($n in @("My Drive", "Drive Saya")) {
-            $c = Join-Path $d.Root $n
-            if ((Test-Path $c) -and -not $LibraryDir) { $LibraryDir = Join-Path $c "personal-translator\library" }
-        }
-    }
+Write-Host "== 3. Data lokal (profil browser, font) ==" -ForegroundColor Cyan
+$DataDir = & $Py -c "from pt import config; print(config.data_dir())"
+New-Item -ItemType Directory -Force -Path $DataDir | Out-Null
+$OldProfile = Join-Path $Root "collector\.browser-profile"
+$NewProfile = Join-Path $DataDir "browser-profile"
+if ((Test-Path $OldProfile) -and -not (Test-Path $NewProfile)) {
+    Copy-Item $OldProfile $NewProfile -Recurse   # cookie verifikasi situs ikut terbawa
+    Write-Host "Profil browser lama disalin ke $NewProfile"
 }
-if (-not $LibraryDir) {
-    $LibraryDir = Join-Path $Root "library"
-    Write-Host "Google Drive for Desktop tidak ditemukan. Library disimpan lokal: $LibraryDir" -ForegroundColor Yellow
-    Write-Host "Nanti bisa dipindah dengan menjalankan ulang: .\setup.ps1 -LibraryDir 'G:\My Drive\personal-translator\library'" -ForegroundColor Yellow
+$OldFonts = Join-Path $Root "collector\fonts"
+$NewFonts = Join-Path $DataDir "fonts"
+if ((Test-Path $OldFonts) -and -not (Test-Path $NewFonts)) {
+    Copy-Item $OldFonts $NewFonts -Recurse
 }
-if ($LibraryDir -match '\.(exe|py|ps1)$' -or (Test-Path $LibraryDir -PathType Leaf)) {
-    Write-Host "LibraryDir tidak valid: $LibraryDir (harus folder). Jalankan setiap perintah di baris terpisah." -ForegroundColor Red
+Write-Host "Data lokal: $DataDir" -ForegroundColor Green
+
+Write-Host "== 4. Database (migrasi + pemilik) ==" -ForegroundColor Cyan
+if (-not (Test-Path (Join-Path $Root ".env"))) {
+    Write-Host ".env belum ada di $Root. Isi dulu (lihat README), lalu jalankan ulang." -ForegroundColor Red
     exit 1
 }
-New-Item -ItemType Directory -Force -Path $LibraryDir | Out-Null
-Write-Host "Library: $LibraryDir" -ForegroundColor Green
+& $Py -m pt.cli init
 
-Write-Host "== 4. Daftarkan MCP server ke Claude desktop ==" -ForegroundColor Cyan
-$CfgDir = Join-Path $env:APPDATA "Claude"
-$CfgPath = Join-Path $CfgDir "claude_desktop_config.json"
-New-Item -ItemType Directory -Force -Path $CfgDir | Out-Null
-if (Test-Path $CfgPath) {
-    Copy-Item $CfgPath "$CfgPath.bak" -Force
-    $raw = Get-Content $CfgPath -Raw
-    if ([string]::IsNullOrWhiteSpace($raw)) { $cfg = [pscustomobject]@{} } else { $cfg = $raw | ConvertFrom-Json }
-} else {
-    $cfg = [pscustomobject]@{}
+if (-not $NoRegister) {
+    Write-Host "== 5. Daftarkan MCP server ke Claude desktop ==" -ForegroundColor Cyan
+    $CfgDir = Join-Path $env:APPDATA "Claude"
+    $CfgPath = Join-Path $CfgDir "claude_desktop_config.json"
+    New-Item -ItemType Directory -Force -Path $CfgDir | Out-Null
+    if (Test-Path $CfgPath) {
+        Copy-Item $CfgPath "$CfgPath.bak" -Force
+        $raw = Get-Content $CfgPath -Raw
+        if ([string]::IsNullOrWhiteSpace($raw)) { $cfg = [pscustomobject]@{} } else { $cfg = $raw | ConvertFrom-Json }
+    } else {
+        $cfg = [pscustomobject]@{}
+    }
+    if (-not ($cfg.PSObject.Properties.Name -contains "mcpServers")) {
+        $cfg | Add-Member -NotePropertyName mcpServers -NotePropertyValue ([pscustomobject]@{})
+    }
+    $server = [pscustomobject]@{
+        command = $Py
+        args    = @("-m", "pt.mcp_server")
+        env     = [pscustomobject]@{ PYTHONIOENCODING = "utf-8" }
+    }
+    if ($cfg.mcpServers.PSObject.Properties.Name -contains "personal-translator") {
+        $cfg.mcpServers."personal-translator" = $server
+    } else {
+        $cfg.mcpServers | Add-Member -NotePropertyName "personal-translator" -NotePropertyValue $server
+    }
+    $json = $cfg | ConvertTo-Json -Depth 20
+    [System.IO.File]::WriteAllText($CfgPath, $json, (New-Object System.Text.UTF8Encoding($false)))
+    Write-Host "Tertulis: $CfgPath (cadangan: $CfgPath.bak)" -ForegroundColor Green
 }
-if (-not ($cfg.PSObject.Properties.Name -contains "mcpServers")) {
-    $cfg | Add-Member -NotePropertyName mcpServers -NotePropertyValue ([pscustomobject]@{})
+
+if ($Autostart) {
+    Write-Host "== 6. Autostart worker saat login ==" -ForegroundColor Cyan
+    $action = New-ScheduledTaskAction -Execute $Pyw -Argument "-m pt.cli worker --background" -WorkingDirectory $Root
+    $logon = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
+    # juga saat layar dibuka kuncinya (setelah sleep/lock): --background tidak berbuat apa-apa bila worker hidup
+    $cls = Get-CimClass -Namespace ROOT\Microsoft\Windows\TaskScheduler -ClassName MSFT_TaskSessionStateChangeTrigger
+    $unlock = New-CimInstance -CimClass $cls -ClientOnly -Property @{ StateChange = 8; UserId = "$env:USERDOMAIN\$env:USERNAME"; Enabled = $true }
+    $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit 0 -MultipleInstances IgnoreNew
+    Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger @($logon, $unlock) -Settings $settings -Force | Out-Null
+    Write-Host "Worker berjalan otomatis saat login & saat layar dibuka (hapus: .\setup.ps1 -RemoveAutostart)." -ForegroundColor Green
 }
-$server = [pscustomobject]@{
-    command = $Py
-    args    = @((Join-Path $Collector "server.py"))
-    env     = [pscustomobject]@{ LIBRARY_DIR = $LibraryDir; PYTHONIOENCODING = "utf-8" }
-}
-if ($cfg.mcpServers.PSObject.Properties.Name -contains "personal-translator") {
-    $cfg.mcpServers."personal-translator" = $server
-} else {
-    $cfg.mcpServers | Add-Member -NotePropertyName "personal-translator" -NotePropertyValue $server
-}
-$json = $cfg | ConvertTo-Json -Depth 20
-[System.IO.File]::WriteAllText($CfgPath, $json, (New-Object System.Text.UTF8Encoding($false)))
-Write-Host "Tertulis: $CfgPath (cadangan: $CfgPath.bak)" -ForegroundColor Green
 
 Write-Host ""
-Write-Host "Selesai. Tutup Claude desktop sepenuhnya (termasuk dari system tray), lalu buka lagi." -ForegroundColor Green
-Write-Host "Tes manual tanpa Claude:" -ForegroundColor Green
-Write-Host "  `$env:LIBRARY_DIR='$LibraryDir'; & '$Py' collector\cli.py 'URL_CHAPTER' --show"
+Write-Host "Selesai." -ForegroundColor Green
+if (-not $NoRegister) {
+    Write-Host "Tutup Claude desktop sepenuhnya (termasuk dari system tray), lalu buka lagi." -ForegroundColor Green
+}
+Write-Host "Coba:  & '$Py' -m pt.cli status"
