@@ -1,0 +1,120 @@
+"""Konfigurasi engine dari .env (dan variabel lingkungan).
+
+Aturan: nilai secret tidak pernah dicetak, di-log, atau masuk pesan error. Gunakan `redact()` untuk setiap teks
+yang mungkin memuat nilai dari lingkungan (pesan exception library pihak ketiga, log).
+"""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from pathlib import Path
+
+ROOT = Path(os.environ.get("PT_ROOT") or Path(__file__).resolve().parents[2])
+
+# Nama variabel yang nilainya rahasia (dipakai redact). Tambahkan di sini bila ada secret baru.
+SECRET_ENV = (
+    "DATABASE_URL",
+    "AWS_ACCESS_KEY_ID",
+    "AWS_SECRET_ACCESS_KEY",
+    "NEON_AI_GATEWAY_TOKEN",
+    "OPENROUTER_API",
+    "OPENROUTER_API_KEY",
+    "ZAI_API",
+    "ZAI_API_KEY",
+    "KAGGLE_API",
+    "KAGGLE_API_TOKEN",
+    "KAGGLE_KEY",
+    "HUGGINGFACE_API",
+)
+
+
+class ConfigError(RuntimeError):
+    pass
+
+
+_loaded = False
+
+
+def load_env() -> None:
+    """Muat ROOT/.env sekali. Variabel yang sudah ada di lingkungan tidak ditimpa."""
+    global _loaded
+    if _loaded:
+        return
+    env_file = ROOT / ".env"
+    if env_file.exists():
+        from dotenv import load_dotenv
+
+        load_dotenv(env_file, override=False, encoding="utf-8-sig")
+    _loaded = True
+
+
+def env(name: str, default: str | None = None) -> str | None:
+    load_env()
+    v = os.environ.get(name)
+    return v if v not in (None, "") else default
+
+
+def require(name: str) -> str:
+    v = env(name)
+    if not v:
+        raise ConfigError(f"{name} belum diisi di .env")
+    return v
+
+
+def redact(text: str) -> str:
+    """Ganti setiap nilai secret yang dikenal (dan bagian password URL database) dengan ***."""
+    load_env()
+    out = str(text)
+    for name in SECRET_ENV:
+        v = os.environ.get(name)
+        if v and len(v) >= 6:
+            out = out.replace(v, "***")
+    db = os.environ.get("DATABASE_URL")
+    if db:
+        from urllib.parse import urlparse
+
+        pw = urlparse(db).password
+        if pw and len(pw) >= 6:
+            out = out.replace(pw, "***")
+    return out
+
+
+def _default_work_dir() -> Path:
+    base = os.environ.get("LOCALAPPDATA") or str(Path.home() / ".cache")
+    return Path(base) / "personal-translator" / "work"
+
+
+@dataclass(frozen=True)
+class Settings:
+    database_url: str
+    s3_endpoint: str
+    s3_region: str
+    s3_access_key: str
+    s3_secret_key: str
+    bucket: str
+    work_dir: Path
+    owner_email: str
+
+    def __repr__(self) -> str:  # jangan pernah menampilkan secret lewat repr
+        return f"Settings(bucket={self.bucket!r}, work_dir={str(self.work_dir)!r}, owner_email={self.owner_email!r})"
+
+
+def settings() -> Settings:
+    return Settings(
+        database_url=require("DATABASE_URL"),
+        s3_endpoint=require("AWS_ENDPOINT_URL_S3"),
+        s3_region=env("AWS_REGION", "ap-southeast-1"),
+        s3_access_key=require("AWS_ACCESS_KEY_ID"),
+        s3_secret_key=require("AWS_SECRET_ACCESS_KEY"),
+        bucket=env("PT_BUCKET", "storage-private"),
+        work_dir=Path(env("PT_WORK_DIR") or _default_work_dir()),
+        owner_email=env("PT_OWNER_EMAIL", "owner@localhost"),
+    )
+
+
+def check_env() -> dict[str, bool]:
+    """Status keberadaan variabel penting (hanya nama + ada/tidak, tanpa nilai)."""
+    names = ("DATABASE_URL", "AWS_ENDPOINT_URL_S3", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_REGION",
+             "NEON_AI_GATEWAY_BASE_URL", "NEON_AI_GATEWAY_TOKEN", "KAGGLE_API")
+    return {n: bool(env(n)) for n in names}

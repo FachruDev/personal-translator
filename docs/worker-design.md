@@ -200,7 +200,9 @@ batch kembali `queued` (attempt +1); chapter yang sudah punya `result` sukses ti
 
 - `page_regions()` tetap menghasilkan urutan baca dan ID prompt `"<hal>-<n>"` **persis seperti sekarang**, supaya
   prompt yang dikirim ke GLM identik byte-per-byte (diuji, §10).
-- Penyimpanan memakai kunci stabil: `region_key = <idx halaman>:<x0>,<y0>,<x1>,<y1>` dari kotak deteksi.
+- Penyimpanan memakai kunci stabil: `region_key = <idx halaman>:<label>:<x0>,<y0>,<x1>,<y1>` dari kotak deteksi.
+  Label ikut dalam kunci karena NMS hanya menggabungkan kotak berlabel sama: ch-15 hal. 61 punya kotak identik
+  sebagai `text_bubble` dan `text_free` (ditemukan saat impor fase 1).
   Saat menerjemahkan, region yang `region_key`-nya sudah punya terjemahan dilewati (pengganti `glm_cache.json`).
   Bila deteksi diulang dan kotak berubah, hanya kotak baru yang diterjemahkan — tidak ada salah pasang.
 - Konteks antar batch (`context[-10:]`) dan glosarium (`series.glossary`) dikirim sama seperti sekarang.
@@ -259,7 +261,7 @@ CREATE TABLE pages (
 CREATE TABLE regions (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   page_id uuid NOT NULL REFERENCES pages(id) ON DELETE CASCADE,
-  region_key text NOT NULL,              -- "<idx>:<x0>,<y0>,<x1>,<y1>" (D7)
+  region_key text NOT NULL,              -- "<idx>:<label>:<x0>,<y0>,<x1>,<y1>" (D7)
   ord int NOT NULL,                      -- urutan baca di halaman (n pada ID prompt)
   bbox int[] NOT NULL, bubble_bbox int[], label text NOT NULL, score real,
   category text, source_text text, translated_text text, translated_before_polish text,
@@ -392,13 +394,26 @@ yang sama dengan CLI; tidak ada logika di lapisan MCP.
 | Fase | Isi | Selesai bila |
 |---|---|---|
 | 0. Spike ✅ | presigned GET/PUT Neon Storage dari PC **dan dari kernel Kaggle**; ukur kecepatan | selesai 2 Des 2026 — D4 dipakai (§4.1) |
-| 1. Fondasi | `engine/` + pyproject, config/redact, db + migrasi `0001`, storage, `pt init`, `pt import-library` | ch-15 & ch-16 ada di DB + storage, terbaca utuh |
+| 1. Fondasi ✅ | `engine/` + pyproject, config/redact, db + migrasi `0001`, storage, `pt init`, `pt import-library`, `pt check` | selesai 2 Des 2026 — lihat §11.1 |
 | 2. Pindah engine | collect/detect/translate/render ke modul `pt` tanpa ubah perilaku; tes §10.1–10.2 | tes snapshot + render identik lulus |
 | 3. Antrean | `jobs`, worker, lease, retry, batch runner Kaggle via storage, `pt add/status/retry` | 3 chapter baru dari comix.to jalan dari `pt add` sampai `published` dalam satu batch Kaggle |
 | 4. MCP & bersih-bersih | MCP baru, setup.ps1 baru, `legacy/` dihapus, README diperbarui | alur lengkap dari chat Claude; tidak ada lagi state di file JSON/Drive |
 | 5. Adapter situs | adapter `generic`, `zipimport`, adapter kedua (mis. toonz via `pt verify`) | 10 link dari ≥2 situs dalam satu `pt add` |
 
 Setelah fase 4, web Next.js (roadmap no. 2) bisa dibangun di atas skema ini tanpa menyentuh engine.
+
+### 11.1 Catatan hasil fase 1
+
+- Migrasi `0001_init` diterapkan ke branch `production` proyek `personal-translate` (DB masih kosong dan khusus
+  project ini). Branch `dev` (§12 no. 3) belum dibuat; perlu sebelum fase 3 menulis job uji ke DB.
+- Pemilik: `PT_OWNER_EMAIL` (default `owner@localhost`), dibuat oleh `pt init`.
+- `pt import-library "G:\My Drive\personal-translator\library"`: ch-15 (61 hal., 166 region) dan ch-16
+  (82 hal., 194 region) → status `published`. 431 objek di `storage-private` (raw, clean, out, det.json).
+- `pt check --against <library lama>`: 429 gambar identik sha256 dengan Drive; isi `regions` (kotak, kategori,
+  teks asli, terjemahan, flag terjemah) identik dengan `translations.json` lama untuk kedua chapter.
+- Koneksi DB memakai autocommit; perubahan atomik wajib dalam `with conn.transaction():`.
+- Interpreter sementara: `collector\.venv` (Python 3.14) dengan `pip install -e engine`. Venv tersendiri
+  untuk engine dibuat di fase 4 (setup.ps1 baru).
 
 ## 12. Keputusan yang masih perlu pemilik
 
