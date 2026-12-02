@@ -80,6 +80,18 @@ def redact(text: str) -> str:
     return out
 
 
+def engine_options() -> dict:
+    """Pengaturan engine non-rahasia (provider/model GLM, font, polish). Sementara masih memakai
+    collector/config.json agar collector lama dan engine baru membaca berkas yang sama (dipindah di fase 4)."""
+    import json
+
+    f = Path(env("PT_ENGINE_CONFIG") or ROOT / "collector" / "config.json")
+    try:
+        return json.loads(f.read_text(encoding="utf-8"))
+    except (FileNotFoundError, json.JSONDecodeError):
+        return {}
+
+
 def _default_work_dir() -> Path:
     base = os.environ.get("LOCALAPPDATA") or str(Path.home() / ".cache")
     return Path(base) / "personal-translator" / "work"

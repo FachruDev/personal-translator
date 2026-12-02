@@ -1,0 +1,228 @@
+"""Panggilan model (GLM) lewat API OpenAI-compatible: baca+golongkan+terjemah, dan koreksi chapter.
+
+Isi permintaan identik dengan collector/glm_stage.py (D6). Perbedaan yang disengaja:
+- pemakaian token dicatat di objek `Usage` yang dioper, bukan variabel global;
+- `polish` mengembalikan juga ID yang gagal dikoreksi, supaya tidak ditandai `polished` (lihat glm.py).
+Kunci API dibaca dari .env dan tidak pernah dicetak.
+"""
+
+from __future__ import annotations
+
+import base64
+import io
+import json
+import re
+import time
+from dataclasses import dataclass, field
+
+from .. import config
+from .prompts import POLISH_SYSTEM, SYSTEM, style_text
+
+PROVIDERS = {
+    "openrouter": ("https://openrouter.ai/api/v1/chat/completions", ("OPENROUTER_API_KEY", "OPENROUTER_API")),
+    "zai": ("https://api.z.ai/api/paas/v4/chat/completions", ("ZAI_API_KEY", "ZAI_API")),
+    # Neon AI Gateway: URL dari NEON_AI_GATEWAY_BASE_URL (per branch) + /v1/chat/completions
+    "neon": ("{NEON_AI_GATEWAY_BASE_URL}/v1/chat/completions", ("NEON_AI_GATEWAY_TOKEN",)),
+}
+# harga per 1 juta token (input, output) untuk perkiraan biaya; None = tidak diketahui
+PRICES = {"glm-5-3-flash": (0.15, 0.50), "z-ai/glm-5.3-flash": (0.0525, 0.42), "glm-4.6v-flash": (0.0, 0.0)}
+
+
+class QuotaExhausted(RuntimeError):
+    """Kuota harian penyedia habis -> job dijeda sampai pergantian hari UTC."""
+
+
+class Blocked(RuntimeError):
+    """Error konfigurasi/akun (key salah, model tidak ada, saldo) -> jangan diulang otomatis."""
+
+
+def settings() -> dict:
+    """Pengaturan model, mis. {"provider": "neon", "glm_model": "glm-5-3-flash"}."""
+    cfg = {"provider": "openrouter", "glm_model": "z-ai/glm-5.3-flash"}
+    cfg.update(config.engine_options())
+    if config.env("PT_GLM_MODEL"):
+        cfg["glm_model"] = config.env("PT_GLM_MODEL")
+    return cfg
+
+
+def endpoint(provider: str) -> str:
+    url = PROVIDERS[provider][0]
+    if "{NEON_AI_GATEWAY_BASE_URL}" in url:
+        base = (config.env("NEON_AI_GATEWAY_BASE_URL") or "").rstrip("/")
+        if not base:
+            raise Blocked("NEON_AI_GATEWAY_BASE_URL tidak ada di .env.")
+        url = url.replace("{NEON_AI_GATEWAY_BASE_URL}", base)
+    return url
+
+
+def api_key(provider: str) -> str:
+    names = PROVIDERS[provider][1]
+    key = next((config.env(n) for n in names if config.env(n)), "")
+    if not key:
+        raise Blocked(f"API key {provider} tidak ditemukan di .env ({' atau '.join(names)}).")
+    return key
+
+
+@dataclass
+class Usage:
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    requests: int = 0
+    calls: list[dict] = field(default_factory=list)  # per permintaan: kind, token (untuk tabel usage)
+
+    def add(self, data: dict, kind: str) -> None:
+        u = data.get("usage") or {}
+        p, c = int(u.get("prompt_tokens") or 0), int(u.get("completion_tokens") or 0)
+        self.prompt_tokens += p
+        self.completion_tokens += c
+        self.requests += 1
+        self.calls.append({"kind": kind, "prompt_tokens": p, "completion_tokens": c})
+
+    def cost_usd(self, model: str) -> float | None:
+        price = PRICES.get(model)
+        if not price or not self.prompt_tokens:
+            return None
+        return round(self.prompt_tokens / 1e6 * price[0] + self.completion_tokens / 1e6 * price[1], 5)
+
+    def as_dict(self, model: str | None = None) -> dict:
+        d = {"prompt_tokens": self.prompt_tokens, "completion_tokens": self.completion_tokens,
+             "requests": self.requests}
+        cost = self.cost_usd(model) if model else None
+        if cost is not None:
+            d["cost_usd"] = cost
+        return d
+
+
+def crop_b64(img, box, pad: int = 10, max_side: int = 768) -> str:
+    x0, y0, x1, y1 = box
+    c = img.crop((max(0, x0 - pad), max(0, y0 - pad), min(img.width, x1 + pad), min(img.height, y1 + pad)))
+    s = max(c.size)
+    if s > max_side:
+        c = c.resize((int(c.width * max_side / s), int(c.height * max_side / s)))
+    buf = io.BytesIO()
+    c.convert("RGB").save(buf, "JPEG", quality=88)
+    return base64.b64encode(buf.getvalue()).decode()
+
+
+def _content_text(data: dict) -> str:
+    content = data["choices"][0]["message"].get("content") or ""
+    if isinstance(content, list):  # beberapa model mengembalikan array bagian teks
+        content = "".join(c.get("text", "") for c in content if isinstance(c, dict))
+    return content
+
+
+def _json_array(text: str):
+    m = re.search(r"\[.*\]", text, re.S)
+    try:
+        return json.loads(m.group(0)) if m else None
+    except json.JSONDecodeError:
+        return None
+
+
+def call_glm(regions: list[dict], images: dict, glossary: dict, context: list[str], usage: Usage, log=print,
+             provider: str | None = None, model: str | None = None, sleep=time.sleep) -> list[dict]:
+    import requests
+
+    content = []
+    for r in regions:
+        content.append({"type": "text", "text": f"ID {r['id']}:"})
+        content.append({"type": "image_url",
+                        "image_url": {"url": "data:image/jpeg;base64," + crop_b64(images[r["page"]], r["box"])}})
+    tail = style_text(glossary)
+    if context:
+        tail += "\nKonteks terjemahan sebelumnya (jangan diterjemahkan ulang): " + json.dumps(context[-10:], ensure_ascii=False)
+    tail += f"\nBalas JSON array untuk {len(regions)} potongan di atas (ID: {regions[0]['id']} s.d. {regions[-1]['id']})."
+    content.append({"type": "text", "text": tail})
+    cfg = settings()
+    provider = provider or cfg["provider"]
+    body = {
+        "model": model or cfg["glm_model"],
+        "messages": [{"role": "system", "content": SYSTEM}, {"role": "user", "content": content}],
+        "temperature": 0.2,
+        "max_tokens": 2000 + 250 * len(regions),  # model "reasoning" ikut memakai jatah token
+    }
+    if provider == "openrouter":
+        body["reasoning"] = {"exclude": True}
+    elif provider == "zai":
+        body["thinking"] = {"type": "disabled"}
+    headers = {"Authorization": f"Bearer {api_key(provider)}", "Content-Type": "application/json",
+               "X-Title": "personal-translator"}
+    last = ""
+    for attempt in range(5):
+        resp = requests.post(endpoint(provider), headers=headers, json=body, timeout=300)
+        if resp.status_code == 429:
+            msg = resp.text[:300]
+            if "per day" in msg.lower() or "free-models-per-day" in msg.lower():
+                raise QuotaExhausted(f"Kuota harian {provider} habis. Lanjut setelah pergantian hari (UTC).")
+            wait = 20 * (attempt + 1)
+            log(f"    batas per menit, tunggu {wait} dtk")
+            sleep(wait)
+            continue
+        if resp.status_code >= 400:
+            last = config.redact(f"HTTP {resp.status_code}: {resp.text[:300]}")
+            if resp.status_code in (400, 401, 402, 403, 404):
+                raise Blocked(last)
+            sleep(5 * (attempt + 1))
+            continue
+        data = resp.json()
+        if data.get("error"):
+            last = config.redact(str(data["error"])[:300])
+            sleep(5 * (attempt + 1))
+            continue
+        usage.add(data, "translate")
+        text = _content_text(data).strip()
+        arr = _json_array(text)
+        if isinstance(arr, list):
+            got = {str(o.get("id")): o for o in arr if isinstance(o, dict)}
+            missing = [r["id"] for r in regions if r["id"] not in got]
+            if len(missing) <= max(0, len(regions) // 10):
+                return [got.get(r["id"], {"id": r["id"], "cat": "other", "en": "", "tr": ""}) for r in regions]
+            last = f"jawaban kurang {len(missing)} ID: {missing[:5]}"
+        else:
+            last = f"bukan JSON: {text[:200]}"
+        log(f"    ulang ({last[:120]})")
+        sleep(3)
+    raise RuntimeError(f"GLM gagal: {last}")
+
+
+def polish(items: list[dict], glossary: dict, usage: Usage, log=print, provider=None, model=None,
+           sleep=time.sleep) -> tuple[dict, set[str]]:
+    """Koreksi akhir satu chapter (teks saja). items: [{id, cat, en, tr}].
+    Hasil: ({id: {tr, cat}} yang berubah, {id yang chunk-nya gagal dikoreksi})."""
+    import requests
+
+    cfg = settings()
+    provider = provider or cfg["provider"]
+    changes: dict = {}
+    failed: set[str] = set()
+    for start in range(0, len(items), 120):
+        chunk = items[start:start + 120]
+        user = (style_text(glossary) + "\nBalon:\n" + json.dumps(chunk, ensure_ascii=False))
+        body = {"model": model or cfg["glm_model"], "temperature": 0.1, "max_tokens": 6000 + 60 * len(chunk),
+                "messages": [{"role": "system", "content": POLISH_SYSTEM}, {"role": "user", "content": user}]}
+        if provider == "openrouter":
+            body["reasoning"] = {"exclude": True}
+        headers = {"Authorization": f"Bearer {api_key(provider)}", "Content-Type": "application/json"}
+        ok = False
+        for attempt in range(3):
+            resp = requests.post(endpoint(provider), headers=headers, json=body, timeout=300)
+            if resp.status_code >= 400:
+                log(config.redact(f"    koreksi: HTTP {resp.status_code} {resp.text[:150]}"))
+                sleep(5 * (attempt + 1))
+                continue
+            data = resp.json()
+            usage.add(data, "polish")
+            text = _content_text(data)
+            arr = _json_array(text)
+            if isinstance(arr, list):
+                ids = {it["id"] for it in chunk}
+                for o in arr:
+                    if isinstance(o, dict) and o.get("id") in ids and (o.get("tr") or o.get("cat")):
+                        changes[o["id"]] = {k: str(o[k]) for k in ("tr", "cat") if o.get(k)}
+                ok = True
+                break
+            log(f"    koreksi: jawaban tidak terbaca, ulang ({text[:80]})")
+            sleep(3)
+        if not ok:
+            failed |= {it["id"] for it in chunk}
+    return changes, failed

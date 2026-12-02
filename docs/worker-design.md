@@ -395,7 +395,7 @@ yang sama dengan CLI; tidak ada logika di lapisan MCP.
 |---|---|---|
 | 0. Spike ✅ | presigned GET/PUT Neon Storage dari PC **dan dari kernel Kaggle**; ukur kecepatan | selesai 2 Des 2026 — D4 dipakai (§4.1) |
 | 1. Fondasi ✅ | `engine/` + pyproject, config/redact, db + migrasi `0001`, storage, `pt init`, `pt import-library`, `pt check` | selesai 2 Des 2026 — lihat §11.1 |
-| 2. Pindah engine | collect/detect/translate/render ke modul `pt` tanpa ubah perilaku; tes §10.1–10.2 | tes snapshot + render identik lulus |
+| 2. Pindah engine ✅ | collect/detect/translate/render ke modul `pt` tanpa ubah perilaku; tes §10.1–10.2 | selesai 2 Des 2026 — lihat §11.2 |
 | 3. Antrean | `jobs`, worker, lease, retry, batch runner Kaggle via storage, `pt add/status/retry` | 3 chapter baru dari comix.to jalan dari `pt add` sampai `published` dalam satu batch Kaggle |
 | 4. MCP & bersih-bersih | MCP baru, setup.ps1 baru, `legacy/` dihapus, README diperbarui | alur lengkap dari chat Claude; tidak ada lagi state di file JSON/Drive |
 | 5. Adapter situs | adapter `generic`, `zipimport`, adapter kedua (mis. toonz via `pt verify`) | 10 link dari ≥2 situs dalam satu `pt add` |
@@ -414,6 +414,25 @@ Setelah fase 4, web Next.js (roadmap no. 2) bisa dibangun di atas skema ini tanp
 - Koneksi DB memakai autocommit; perubahan atomik wajib dalam `with conn.transaction():`.
 - Interpreter sementara: `collector\.venv` (Python 3.14) dengan `pip install -e engine`. Venv tersendiri
   untuk engine dibuat di fase 4 (setup.ps1 baru).
+- Audit keamanan (aturan CLAUDE.md): TLS wajib (`sslmode=require`, `channel_binding=require`, S3 https), semua
+  SQL berparameter, error disaring `redact()`, `.env` tidak pernah masuk riwayat git. Catatan: engine memakai role
+  `neondb_owner`; web Next.js nanti WAJIB memakai role terpisah berhak minimal (baca + buat job).
+
+### 11.2 Catatan hasil fase 2
+
+- Modul baru: `pt.collect` (`urls`, `adapters` = pengganti `SITE_RULES`, `browser` = unduh ke memori),
+  `pt.detect.stage1` (salinan persis `colab/stage1.py`), `pt.translate` (`prompts` dibekukan, `llm`, `glm`,
+  `render`). Kode lama di `collector/` belum dihapus (masih dipakai MCP sampai fase 4).
+- Tes regresi §10 lulus untuk ch-15 dan ch-16 (±4 mnt, tanpa API): setiap permintaan ke GLM identik byte per byte
+  dengan kode lama (termasuk potongan gambar base64 dan tahap koreksi), cache hasil identik, render identik per
+  piksel dengan kode lama, dan render ulang dari cache final identik per piksel dengan `id/` yang sudah terbit.
+- Perubahan perilaku yang disengaja: (1) chunk koreksi yang gagal tidak ditandai `polished`; (2) pemakaian token
+  per objek `Usage`; (3) pesan error HTTP penyedia disaring `redact()`; (4) gambar > 40 MB dari situs ditolak.
+- Temuan: comix.to kini mengalihkan ke `/@waf/challenge` berjudul "Security check" yang tidak dikenali sebagai
+  verifikasi, sehingga collector lama melapor "tidak ada gambar". Deteksi diperbaiki di `pt.collect.browser` dan
+  `collector/core.py`. Uji ambil-ulang nyata ch-15 (`pt fetch … --show --compare …`) menunggu pemilik mengklik
+  verifikasi sekali.
+- Perintah baru: `pt fetch <url> --out DIR [--show] [--compare DIR]` (uji adapter tanpa menyentuh DB/storage).
 
 ## 12. Keputusan yang masih perlu pemilik
 

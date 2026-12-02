@@ -57,6 +57,32 @@ def cmd_check(a) -> int:
     return 0 if res and all(r["ok"] for r in res) else 1
 
 
+def cmd_fetch(a) -> int:
+    """Ambil satu chapter ke folder lokal (uji adapter / verifikasi manual). Tidak menyentuh DB/storage."""
+    import hashlib
+
+    from .collect import ChallengeError, collect
+
+    out = Path(a.out)
+    out.mkdir(parents=True, exist_ok=True)
+    try:
+        r = collect(a.url, show_browser=a.show)
+    except ChallengeError as e:
+        print("PERLU VERIFIKASI:", e)
+        print("Ulangi dengan --show, lalu klik verifikasi di jendela browser yang muncul.")
+        return 2
+    for p in r.pages:
+        (out / f"{p.index:03d}{p.ext}").write_bytes(p.data)
+    print(f"{len(r.pages)} halaman -> {out} ({r.seconds} dtk, adapter {r.adapter}, judul {r.series_title!r})")
+    if a.compare:
+        ref = sorted(x for x in Path(a.compare).iterdir() if x.is_file())
+        same = sum(hashlib.sha256(p.data).digest() == hashlib.sha256(f.read_bytes()).digest()
+                   for p, f in zip(r.pages, ref))
+        print(f"Dibanding {a.compare}: {same}/{len(ref)} identik (jumlah halaman {len(r.pages)} vs {len(ref)})")
+        return 0 if same == len(ref) == len(r.pages) else 1
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
@@ -73,6 +99,13 @@ def main(argv: list[str] | None = None) -> int:
     i.add_argument("dir")
     i.add_argument("--only", nargs="*", help='mis. "the-secret-of-the-partner-next-to-you/ch-016"')
     i.set_defaults(fn=cmd_import_library)
+
+    f = sub.add_parser("fetch", help="ambil satu chapter ke folder lokal (uji adapter/verifikasi)")
+    f.add_argument("url")
+    f.add_argument("--out", required=True)
+    f.add_argument("--show", action="store_true", help="tampilkan browser (untuk verifikasi anti-bot)")
+    f.add_argument("--compare", help="folder pembanding (sha256 per halaman)")
+    f.set_defaults(fn=cmd_fetch)
 
     c = sub.add_parser("check", help="cek kelengkapan chapter di DB + storage")
     c.add_argument("chapter", nargs="?", help='"<series>/<nomor>", kosong = semua')

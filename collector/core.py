@@ -34,7 +34,8 @@ DEFAULT_RULE = {"img_must_contain": None}
 URL_BLOCKLIST = ("banner", "/assets/", "logo", "avatar", "icon", "favicon", "ads")
 MIN_SIZE = 400  # px, lebar ATAU tinggi minimal agar dianggap halaman komik
 
-CHALLENGE_TITLES = ("just a moment", "attention required", "performing security verification")
+CHALLENGE_TITLES = ("just a moment", "attention required", "performing security verification", "security check",
+                    "verify you are human", "verify you're human")  # comix.to (Des 2026): "Security check"
 
 EXT_BY_TYPE = {
     "image/webp": ".webp",
@@ -217,7 +218,7 @@ async def _is_challenge(page) -> bool:
         title = (await page.title()).lower()
     except Exception:
         return False
-    return any(t in title for t in CHALLENGE_TITLES)
+    return any(t in title for t in CHALLENGE_TITLES) or "/@waf/challenge" in (page.url or "").lower()
 
 
 async def collect_chapter(
