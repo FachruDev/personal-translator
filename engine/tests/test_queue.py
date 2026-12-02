@@ -306,3 +306,11 @@ def test_glossary_validation():
     for bad in ({"nama": []}, {"names": "Kiryong"}, {"translate": ["dialog"]}):
         with pytest.raises(ValueError):
             actions.glossary_set("seri-apa-saja", bad)
+
+
+def test_apply_grants_skips_missing_role(tmp_path):
+    """`pt db grants` hanya menerapkan berkas untuk role yang ada; role tak ada dilewati tanpa error."""
+    from pt import db
+
+    (tmp_path / "role_yang_tidak_ada_xyz.sql").write_text("SELECT 1;", encoding="utf-8")
+    assert db.apply_grants(tmp_path) == []

@@ -7,6 +7,8 @@ import { createInterface } from "node:readline";
 
 const envArg = process.argv.indexOf("--env");
 process.loadEnvFile(envArg > -1 ? process.argv[envArg + 1] : ".env.local");
+// alamat web tidak dipakai untuk membuat akun; di produksi nilainya diambil otomatis oleh Vercel
+process.env.BETTER_AUTH_URL ??= "http://localhost:3000";
 
 function ask(q: string, hidden = false): Promise<string> {
   return new Promise((resolve) => {

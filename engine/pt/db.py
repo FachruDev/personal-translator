@@ -167,10 +167,7 @@ def apply_grants(directory: Path = GRANTS_DIR) -> list[str]:
             if not conn.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (role,)).fetchone():
                 continue
             with conn.transaction():
-                sql_text = f.read_text(encoding="utf-8")
-                for a, b in (substitute or {}).items():
-                    sql_text = sql_text.replace(a, b)
-                conn.execute(sql_text)
+                conn.execute(f.read_text(encoding="utf-8"))
             done.append(role)
     finally:
         conn.close()

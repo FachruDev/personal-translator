@@ -14,23 +14,29 @@ const schema = z.object({
   S3_SECRET_ACCESS_KEY: z.string().min(1),
   S3_BUCKET: z.string().default("storage-private"),
   BETTER_AUTH_SECRET: z.string().min(32),
-  BETTER_AUTH_URL: z.string().url(),
+  // lokal: .env.local; Vercel: diambil otomatis dari domain produksi bila tidak diisi
+  BETTER_AUTH_URL: z.string().url().optional(),
   PT_OWNER_EMAIL: z.string().default("owner@localhost"),
 });
 
-export type Env = z.infer<typeof schema>;
+export type Env = z.infer<typeof schema> & { BETTER_AUTH_URL: string };
 
 let cached: Env | null = null;
 
 export function env(): Env {
   if (!cached) {
-    const parsed = schema.safeParse(process.env);
+    const vercelUrl = process.env.VERCEL_PROJECT_PRODUCTION_URL;
+    const parsed = schema.safeParse({
+      ...process.env,
+      BETTER_AUTH_URL: process.env.BETTER_AUTH_URL || (vercelUrl ? `https://${vercelUrl}` : undefined),
+    });
     if (!parsed.success) {
       // hanya nama variabel yang dilaporkan, tidak pernah nilainya
       const names = parsed.error.issues.map((i) => i.path.join(".")).join(", ");
       throw new Error(`Variabel lingkungan tidak lengkap/valid: ${names}`);
     }
-    cached = parsed.data;
+    if (!parsed.data.BETTER_AUTH_URL) throw new Error("Variabel lingkungan tidak lengkap/valid: BETTER_AUTH_URL");
+    cached = parsed.data as Env;
   }
   return cached;
 }
