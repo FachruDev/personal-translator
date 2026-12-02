@@ -3,3 +3,12 @@ collector/.browser-profile/
 __pycache__/
 library/
 *.tmp
+.env
+# status & log job lokal
+collector/.kaggle-job.json
+collector/.kaggle-job.log
+collector/.glm-job.json
+# font diunduh otomatis
+collector/fonts/
+# hasil pembanding dari tool lain (bukan kode)
+images_toonz_*/

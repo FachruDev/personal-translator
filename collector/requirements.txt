@@ -1,2 +1,6 @@
 mcp>=1.2,<2
 playwright>=1.45
+kaggle>=2.0
+six
+pillow
+python-dotenv

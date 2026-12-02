@@ -25,15 +25,21 @@ Write-Host "== 2. Browser Chromium untuk Playwright ==" -ForegroundColor Cyan
 
 Write-Host "== 3. Lokasi library (hasil gambar) ==" -ForegroundColor Cyan
 if (-not $LibraryDir) {
-    $candidates = @("G:\My Drive", "G:\Drive Saya", "$env:USERPROFILE\Google Drive\My Drive")
-    foreach ($c in $candidates) {
-        if (Test-Path $c) { $LibraryDir = Join-Path $c "personal-translator\library"; break }
+    foreach ($d in Get-PSDrive -PSProvider FileSystem) {
+        foreach ($n in @("My Drive", "Drive Saya")) {
+            $c = Join-Path $d.Root $n
+            if ((Test-Path $c) -and -not $LibraryDir) { $LibraryDir = Join-Path $c "personal-translator\library" }
+        }
     }
 }
 if (-not $LibraryDir) {
     $LibraryDir = Join-Path $Root "library"
     Write-Host "Google Drive for Desktop tidak ditemukan. Library disimpan lokal: $LibraryDir" -ForegroundColor Yellow
     Write-Host "Nanti bisa dipindah dengan menjalankan ulang: .\setup.ps1 -LibraryDir 'G:\My Drive\personal-translator\library'" -ForegroundColor Yellow
+}
+if ($LibraryDir -match '\.(exe|py|ps1)$' -or (Test-Path $LibraryDir -PathType Leaf)) {
+    Write-Host "LibraryDir tidak valid: $LibraryDir (harus folder). Jalankan setiap perintah di baris terpisah." -ForegroundColor Red
+    exit 1
 }
 New-Item -ItemType Directory -Force -Path $LibraryDir | Out-Null
 Write-Host "Library: $LibraryDir" -ForegroundColor Green

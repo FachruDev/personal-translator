@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from mcp.server.fastmcp import FastMCP  # noqa: E402
 
+import contextlib  # noqa: E402
 import importlib  # noqa: E402
 
 import core  # noqa: E402
@@ -85,6 +86,82 @@ def list_library() -> dict:
     """Daftar judul dan chapter di library beserta jumlah halaman dan status (collected/translated)."""
     importlib.reload(core)
     return core.list_library()
+
+
+@mcp.tool()
+def kaggle_submit(chapters: list[str] | None = None, translator: str = "vlm") -> dict:
+    """Terjemahkan chapter di GPU Kaggle. chapters: daftar "<judul>/ch-015"; kosong = semua berstatus collected.
+    translator: "vlm" (default; SEA-LION membaca gambar balon + menerjemahkan), "llm" (Qwen2.5-7B teks OCR),
+    atau "nllb" (cepat, kualitas rendah). Glosarium per judul: library/<judul>/glossary.json.
+    Setelah ini panggil kaggle_check."""
+    importlib.reload(core)
+    import kaggle_job
+    importlib.reload(kaggle_job)
+    try:
+        with contextlib.redirect_stdout(sys.stderr):  # jaga stdout untuk protokol MCP
+            return kaggle_job.submit(chapters, translator)
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+
+
+@mcp.tool()
+def kaggle_check() -> dict:
+    """Cek job Kaggle. Bila selesai: hasil diunduh ke library (id/, translations.json, PDF di _baca) dan status -> translated."""
+    importlib.reload(core)
+    import kaggle_job
+    importlib.reload(kaggle_job)
+    try:
+        with contextlib.redirect_stdout(sys.stderr):
+            return kaggle_job.check()
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+
+
+@mcp.tool()
+def kaggle_account() -> dict:
+    """Cek apakah login Kaggle (token dari .env) berhasil dan akun mana yang dipakai."""
+    import kaggle_job
+    importlib.reload(kaggle_job)
+    try:
+        with contextlib.redirect_stdout(sys.stderr):
+            return kaggle_job.account()
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+
+
+@mcp.tool()
+def glm_compare(chapter: str, pages: list[str], models: list[dict]) -> dict:
+    """Bandingkan beberapa model GLM/VLM pada halaman yang sama (butuh det.json & clean/ dari Kaggle).
+    chapter: "<judul>/ch-015"; pages: ["003","011"]; models: [{"provider":"neon","model":"glm-5-3-flash"}, ...].
+    Provider: neon | openrouter | zai. Hasil: <chapter>/compare/<provider-model>/NNN.webp. Cek dengan glm_status."""
+    import glm_jobs
+    importlib.reload(glm_jobs)
+    try:
+        with contextlib.redirect_stdout(sys.stderr):
+            return glm_jobs.compare(chapter, pages, models)
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+
+
+@mcp.tool()
+def glm_run(chapter: str, provider: str | None = None, model: str | None = None) -> dict:
+    """Jalankan (ulang) tahap GLM untuk satu chapter dengan provider/model tertentu -> id/, translations.json, PDF.
+    Tanpa provider/model: pakai collector/config.json. Cek dengan glm_status."""
+    import glm_jobs
+    importlib.reload(glm_jobs)
+    try:
+        with contextlib.redirect_stdout(sys.stderr):
+            return glm_jobs.run(chapter, provider, model)
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+
+
+@mcp.tool()
+def glm_status() -> dict:
+    """Status pekerjaan glm_compare / glm_run terakhir (progres, log, hasil, perkiraan biaya)."""
+    import glm_jobs
+    importlib.reload(glm_jobs)
+    return glm_jobs.status()
 
 
 @mcp.tool()
