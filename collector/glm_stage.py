@@ -140,6 +140,13 @@ def _font_path(kind: str) -> Path | None:
 def _font(kind: str, size: int):
     from PIL import ImageFont
 
+    custom = settings().get("font_" + kind)  # path .ttf/.otf milik user, mis. "collector/fonts/animeace2_reg.ttf"
+    if custom:
+        cp = Path(custom) if Path(custom).is_absolute() else ROOT / custom
+        try:
+            return ImageFont.truetype(str(cp), size)
+        except OSError:
+            pass
     p = _font_path(kind)
     for cand in ([str(p)] if p else []) + ["arialbd.ttf", "DejaVuSans-Bold.ttf"]:
         try:
@@ -290,6 +297,63 @@ def call_glm(regions: list[dict], images: dict, glossary: dict, context: list[st
     raise RuntimeError(f"GLM gagal: {last}")
 
 
+POLISH_SYSTEM = (
+    "Kamu editor terjemahan komik bahasa Indonesia. Kamu menerima seluruh balon satu chapter (urut baca) berisi "
+    "teks asli bahasa Inggris (en), kategori (cat), dan terjemahan (tr). Periksa dan perbaiki HANYA bila perlu: "
+    "salah ketik/ejaan, kata ganti atau sapaan yang tidak konsisten antar tokoh, nama tokoh yang tidak konsisten, "
+    "terjemahan yang salah makna atau terlalu kaku, kalimat yang tidak nyambung dengan balon sebelum/sesudahnya, "
+    "dan kategori yang jelas keliru. Jangan mengubah gaya yang sudah natural. Pakai kata baku atau kata gaul yang "
+    "umum dipakai orang Indonesia (mis. 'nabrak', bukan bentuk yang jarang/salah eja). Terjemahan tetap singkat agar muat di balon. "
+    "Balas HANYA JSON array berisi objek yang diubah saja: [{\"id\": \"...\", \"tr\": \"...\", \"cat\": \"...\"}]; "
+    "kosong [] bila tidak ada yang perlu diubah."
+)
+
+
+def polish(items: list[dict], glossary: dict, log=print, provider=None, model=None) -> dict:
+    """Koreksi akhir satu chapter (teks saja). items: [{id, cat, en, tr}]. Hasil: {id: {tr, cat}} yang berubah."""
+    import requests
+
+    cfg = settings()
+    provider = provider or cfg["provider"]
+    changes: dict = {}
+    for start in range(0, len(items), 120):
+        chunk = items[start:start + 120]
+        user = (_style(glossary) + "\nBalon:\n" + json.dumps(chunk, ensure_ascii=False))
+        body = {"model": model or cfg["glm_model"], "temperature": 0.1, "max_tokens": 6000 + 60 * len(chunk),
+                "messages": [{"role": "system", "content": POLISH_SYSTEM}, {"role": "user", "content": user}]}
+        if provider == "openrouter":
+            body["reasoning"] = {"exclude": True}
+        headers = {"Authorization": f"Bearer {_api_key(provider)}", "Content-Type": "application/json"}
+        for attempt in range(3):
+            resp = requests.post(_url(provider), headers=headers, json=body, timeout=300)
+            if resp.status_code >= 400:
+                log(f"    koreksi: HTTP {resp.status_code} {resp.text[:150]}")
+                time.sleep(5 * (attempt + 1))
+                continue
+            data = resp.json()
+            u = data.get("usage") or {}
+            USAGE["prompt_tokens"] += int(u.get("prompt_tokens") or 0)
+            USAGE["completion_tokens"] += int(u.get("completion_tokens") or 0)
+            USAGE["requests"] += 1
+            text = data["choices"][0]["message"].get("content") or ""
+            if isinstance(text, list):
+                text = "".join(c.get("text", "") for c in text if isinstance(c, dict))
+            m = re.search(r"\[.*\]", text, re.S)
+            try:
+                arr = json.loads(m.group(0)) if m else None
+            except json.JSONDecodeError:
+                arr = None
+            if isinstance(arr, list):
+                ids = {it["id"] for it in chunk}
+                for o in arr:
+                    if isinstance(o, dict) and o.get("id") in ids and (o.get("tr") or o.get("cat")):
+                        changes[o["id"]] = {k: str(o[k]) for k in ("tr", "cat") if o.get(k)}
+                break
+            log(f"    koreksi: jawaban tidak terbaca, ulang ({text[:80]})")
+            time.sleep(3)
+    return changes
+
+
 # --------------------------------------------------------------------------- render
 
 def _wrap(draw, text, font, max_w):
@@ -322,6 +386,39 @@ def _layout_rect(r: dict, W: int) -> tuple[int, int, int, int]:
     return max(0, tx0 - grow // 2), ty0, min(W, tx1 + grow // 2), ty1 + int((ty1 - ty0) * 0.15)
 
 
+def _shrink_away(rect, obstacle, keep_box):
+    """Kecilkan rect supaya tidak menimpa obstacle, tanpa membuang area teks aslinya sendiri (keep_box)."""
+    x0, y0, x1, y1 = rect
+    ox0, oy0, ox1, oy1 = obstacle
+    if ox1 <= x0 or ox0 >= x1 or oy1 <= y0 or oy0 >= y1:
+        return rect
+    cands = []
+    if ox0 >= keep_box[2]:
+        cands.append(((x1 - ox0) * (y1 - y0), (x0, y0, ox0 - 4, y1)))
+    if ox1 <= keep_box[0]:
+        cands.append(((ox1 - x0) * (y1 - y0), (ox1 + 4, y0, x1, y1)))
+    if oy0 >= keep_box[3]:
+        cands.append(((y1 - oy0) * (x1 - x0), (x0, y0, x1, oy0 - 4)))
+    if oy1 <= keep_box[1]:
+        cands.append(((oy1 - y0) * (x1 - x0), (x0, oy1 + 4, x1, y1)))
+    return min(cands)[1] if cands else rect
+
+
+def layout_rects(regions: list[dict], W: int) -> dict:
+    rects = {r["id"]: _layout_rect(r, W) for r in regions}
+    for r in regions:
+        rect = rects[r["id"]]
+        for o in regions:
+            if o is r:
+                continue
+            rect = _shrink_away(rect, o["box"], r["box"])
+            ob = o.get("bubble")
+            if ob and ob != r.get("bubble") and not _contains(ob, r["box"], 0.3):
+                rect = _shrink_away(rect, ob, r["box"])
+        rects[r["id"]] = rect
+    return rects
+
+
 def render_page(raw, clean, regions: list[dict], results: dict, translate_cats: set[str]):
     from PIL import ImageDraw, ImageStat
 
@@ -338,8 +435,9 @@ def render_page(raw, clean, regions: list[dict], results: dict, translate_cats: 
         box = (max(0, x0 - p), max(0, y0 - p), min(out.width, x1 + p), min(out.height, y1 + p))
         out.paste(clean.crop(box), box[:2])
         done.append((r, cat, tr.upper()))
+    rects = layout_rects(regions, out.width)
     for r, cat, text in done:
-        rx0, ry0, rx1, ry1 = _layout_rect(r, out.width)
+        rx0, ry0, rx1, ry1 = rects[r["id"]]
         max_w, max_h = max(30, rx1 - rx0), max(20, ry1 - ry0)
         kind = "sfx" if cat.startswith("sfx") else "dialog"
         bgc = ImageStat.Stat(clean.crop((rx0, ry0, rx1, ry1)).convert("L")).median[0]
@@ -413,6 +511,28 @@ def process_chapter(ch_dir: Path, translate_cats: list[str] | None = None, log=p
         log(f"  permintaan {i}/{len(batches)}: {len(b)} area, {time.time() - t0:.0f} dtk")
         if i < len(batches):
             time.sleep(3.5)  # batas 20 permintaan/menit
+
+    cfg = settings()
+    if cfg.get("polish", True) and any(not v.get("polished") for k, v in cache.items()
+                                       if k.split("-")[0] in set(pages)):
+        items = [{"id": r["id"], "cat": cache[r["id"]]["cat"], "en": cache[r["id"]]["en"], "tr": cache[r["id"]]["tr"]}
+                 for p in pages for r in regions[p] if r["id"] in cache and cache[r["id"]].get("en")]
+        t0 = time.time()
+        try:
+            changes = polish(items, glossary, log=log, provider=provider, model=model)
+            for k, ch in changes.items():
+                old = cache[k].get("tr")
+                cache[k].update(ch)
+                if ch.get("tr") and ch["tr"] != old:
+                    cache[k]["tr_before_polish"] = old
+            for p in pages:
+                for r in regions[p]:
+                    if r["id"] in cache:
+                        cache[r["id"]]["polished"] = True
+            cache_f.write_text(json.dumps(cache, ensure_ascii=False, indent=1), encoding="utf-8")
+            log(f"  koreksi: {len(changes)} balon diperbaiki dari {len(items)} ({time.time() - t0:.0f} dtk)")
+        except Exception as e:  # noqa: BLE001
+            log(f"  koreksi dilewati: {type(e).__name__}: {str(e)[:150]}")
 
     out_dir = ch_dir / out_name
     out_dir.mkdir(parents=True, exist_ok=True)
