@@ -12,7 +12,7 @@ from urllib.parse import urlparse
 
 from .. import db
 from ..collect.adapters import adapter_for
-from ..collect.urls import slugify, source_slug
+from ..collect.urls import UnsafeUrl, assert_public_http_url, slugify, source_slug
 from ..jobs import PermanentError, enqueue, event
 from ..storage import Storage
 from . import context
@@ -20,6 +20,8 @@ from .collect_stage import save_pages
 
 IMG_EXT = (".webp", ".jpg", ".jpeg", ".png", ".avif")
 MIN_PAGE_SIDE = 400  # sama dengan collector: gambar kecil (thumbnail/ikon) bukan halaman
+MAX_ZIP_ENTRIES = 1000
+MAX_ZIP_TOTAL = 1_500_000_000  # total isi zip (tak terkompresi)
 
 
 def _number(raw) -> Decimal:
@@ -68,8 +70,10 @@ def add_url(conn, url: str, series: str | None = None, chapter: str | None = Non
     """Daftarkan satu URL chapter dan antrekan job collect."""
     owner = db.owner_id(conn)
     url = url.strip()
-    if urlparse(url).scheme not in ("http", "https"):
-        raise PermanentError(f"bukan URL http(s): {url}")
+    try:
+        assert_public_http_url(url)
+    except UnsafeUrl as e:
+        raise PermanentError(str(e)) from None
     adapter = adapter_for(url)
     ref = adapter.parse(url) if not (series and chapter) else None
     slug = slugify(series) if series else ref.series
@@ -104,11 +108,18 @@ def _read_images(src: Path) -> list[tuple[str, bytes]]:
                 items.append((p.name, p.read_bytes()))
     elif zipfile.is_zipfile(src):
         with zipfile.ZipFile(src) as z:
-            for info in z.infolist():
-                name = Path(info.filename).name
-                if info.is_dir() or Path(name).suffix.lower() not in IMG_EXT or info.file_size > 40_000_000:
+            entries = [i for i in z.infolist()
+                       if not i.is_dir() and Path(i.filename).suffix.lower() in IMG_EXT]
+            # batas zip bomb (audit web M4): jumlah berkas, ukuran total & rasio kompresi
+            if len(entries) > MAX_ZIP_ENTRIES:
+                raise PermanentError(f"zip berisi lebih dari {MAX_ZIP_ENTRIES} gambar")
+            total = sum(i.file_size for i in entries)
+            if total > MAX_ZIP_TOTAL:
+                raise PermanentError(f"isi zip lebih dari {MAX_ZIP_TOTAL // 1_000_000} MB")
+            for info in entries:
+                if info.file_size > 40_000_000 or info.file_size > 50 * max(1, info.compress_size):
                     continue
-                items.append((name, z.read(info)))
+                items.append((Path(info.filename).name, z.read(info)))
     else:
         raise PermanentError(f"bukan folder atau zip: {src}")
     return sorted(items, key=lambda x: _natural_key(x[0]))

@@ -1,0 +1,39 @@
+@import "tailwindcss";
+
+/* Tema gelap seperti aplikasi baca komik (nyaman di malam hari). Warna dipusatkan sebagai token. */
+:root {
+  --background: #0b0b0f;
+  --surface: #15151c;
+  --surface-2: #1e1e27;
+  --border: #2a2a36;
+  --foreground: #ececf1;
+  --muted: #9a9aab;
+  --accent: #f5b53d;
+  --accent-foreground: #1a1205;
+  --danger: #f06a6a;
+  --success: #57c785;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-border: var(--border);
+  --color-foreground: var(--foreground);
+  --color-muted: var(--muted);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-danger: var(--danger);
+  --color-success: var(--success);
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+}
+
+html {
+  color-scheme: dark;
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+}

@@ -1,5 +1,6 @@
 {
   "provider": "neon",
   "glm_model": "glm-5-3-flash",
+  "reasoning": "medium",
   "gpu_backend": "kaggle"
 }

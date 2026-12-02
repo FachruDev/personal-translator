@@ -16,8 +16,9 @@ from datetime import datetime, timedelta, timezone
 
 from . import config
 
-KINDS = ("collect", "detect", "translate", "publish")
-NEXT_KIND = {"collect": "detect", "detect": "translate", "translate": "publish", "publish": None}
+CHAPTER_KINDS = ("collect", "detect", "translate", "publish")
+KINDS = CHAPTER_KINDS + ("request",)  # request: permintaan dari web (tanpa chapter), dijalankan lewat pt.actions
+NEXT_KIND = {"collect": "detect", "detect": "translate", "translate": "publish", "publish": None, "request": None}
 RUNNING_STATUS = {"collect": "collecting", "detect": "detecting", "translate": "translating", "publish": "publishing"}
 DONE_STATUS = {"collect": "collected", "detect": "detected", "translate": "translated", "publish": "published"}
 ACTIVE = ("queued", "running")
@@ -92,7 +93,8 @@ def complete(conn, job: dict, next_payload: dict | None = None) -> str | None:
     with conn.transaction():
         conn.execute("UPDATE jobs SET status = 'done', finished_at = now(), locked_until = NULL WHERE id = %s",
                      (job["id"],))
-        set_chapter_status(conn, job["chapter_id"], DONE_STATUS[job["kind"]])
+        if job["chapter_id"]:
+            set_chapter_status(conn, job["chapter_id"], DONE_STATUS[job["kind"]])
         nxt = NEXT_KIND[job["kind"]]
         return enqueue(conn, job["owner_id"], job["chapter_id"], nxt, next_payload) if nxt else None
 
@@ -130,9 +132,9 @@ def fail(conn, job: dict, exc: BaseException) -> str:
         else:
             conn.execute("""UPDATE jobs SET status = %s, error = %s, finished_at = now(), locked_until = NULL
                             WHERE id = %s""", (status, msg, job["id"]))
-        chapter_status = CHAPTER_STATUS_FOR.get(status) or ("queued" if job["kind"] == "collect"
-                                                            else DONE_STATUS[_prev(job["kind"])])
         if job["chapter_id"]:
+            chapter_status = CHAPTER_STATUS_FOR.get(status) or ("queued" if job["kind"] == "collect"
+                                                                else DONE_STATUS[_prev(job["kind"])])
             set_chapter_status(conn, job["chapter_id"], chapter_status, msg)
         event(conn, f"{job['kind']} gagal (percobaan {job['attempts']}): {msg} -> {status}",
               job_id=job["id"], level="error")
@@ -156,7 +158,7 @@ def requeue_expired(conn) -> int:
 
 def retry_chapter(conn, chapter_id, owner_id, from_kind: str) -> str | None:
     """Batalkan job aktif chapter lalu antrekan ulang mulai dari tahap `from_kind`."""
-    if from_kind not in KINDS:
+    if from_kind not in CHAPTER_KINDS:
         raise ValueError(from_kind)
     with conn.transaction():
         conn.execute("""UPDATE jobs SET status = 'cancelled', finished_at = now(), locked_until = NULL

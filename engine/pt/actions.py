@@ -9,7 +9,7 @@ from urllib.parse import urlparse
 from . import config, db, jobs
 from .pipeline import intake
 from .pipeline.context import find_chapter, reset_translations, set_option
-from .worker import wake
+from .signals import wake
 
 STAGES = ("collect", "detect", "translate", "publish")
 GLOSSARY_KEYS = {"names": list, "style": str, "terms": dict, "notes": str, "translate": list}
@@ -58,14 +58,16 @@ def import_local(path: str, series: str, chapter: str, title: str | None = None,
     return r
 
 
-def retry(chapter_ref: str, stage: str = "collect", reasoning: str | None = None, fresh: bool = False) -> dict:
+def retry(chapter_ref: str, stage: str = "collect", reasoning: str | None = None, fresh: bool = False,
+          chapter_id: str | None = None) -> dict:
+    """Ulangi chapter "<seri>/<nomor>" (atau langsung `chapter_id`, dipakai permintaan dari web)."""
     if stage not in STAGES:
         raise ValueError(f"tahap tidak dikenal: {stage}")
     if fresh and stage == "publish":
         raise ValueError("fresh hanya untuk tahap translate atau sebelumnya")
     conn = db.connect()
     try:
-        cid = find_chapter(conn, chapter_ref)
+        cid = chapter_id or find_chapter(conn, chapter_ref)
         if reasoning:
             set_option(conn, cid, "reasoning", reasoning)
         cleared = reset_translations(conn, cid) if fresh else 0

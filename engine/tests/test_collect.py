@@ -72,3 +72,36 @@ def test_challenge_detection():
 def test_source_slug():
     assert source_slug(URLS[0]) == "5zy1m-the-secret-of-the-partner-next-to-you"
     assert source_slug(URLS[1]) == "the-secret-of-the-partner-next-to-you"
+
+
+@pytest.mark.parametrize("url", [
+    "http://localhost:3000/manga/x/chapter-1",
+    "http://127.0.0.1/manga/x/chapter-1",
+    "http://192.168.1.1/admin",
+    "http://[::1]/chapter-1",
+    "http://router.lan/chapter-1",
+    "http://printer.local/chapter-1",
+    "http://intranet/chapter-1",
+    "https://comix.to:8443/title/x/chapter-1",
+    "https://user:pass@comix.to/title/x/chapter-1",
+    "ftp://comix.to/x/chapter-1",
+    "file:///C:/Windows/chapter-1",
+])
+def test_unsafe_urls_rejected(url):
+    from pt.collect.urls import UnsafeUrl, assert_public_http_url
+
+    with pytest.raises(UnsafeUrl):
+        assert_public_http_url(url, resolve=False)
+
+
+def test_public_url_accepted_and_private_dns_rejected(monkeypatch):
+    import socket
+
+    from pt.collect.urls import UnsafeUrl, assert_public_http_url
+
+    assert assert_public_http_url("https://comix.to/title/x/chapter-1", resolve=False) == "comix.to"
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **k: [(0, 0, 0, "", ("10.0.0.5", 443))])
+    with pytest.raises(UnsafeUrl):  # nama domain publik yang di-resolve ke IP lokal (DNS rebinding sederhana)
+        assert_public_http_url("https://jahat.example.com/chapter-1")
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **k: [(0, 0, 0, "", ("104.21.1.1", 443))])
+    assert assert_public_http_url("https://comix.to/title/x/chapter-1") == "comix.to"

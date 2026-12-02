@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import ipaddress
 import re
+import socket
 from dataclasses import dataclass
 from urllib.parse import urlparse
 
@@ -60,3 +62,44 @@ def parse_chapter_url(url: str) -> ChapterRef:
             f"Tidak bisa menebak judul/chapter dari URL: {url}. Isi parameter series dan chapter secara manual."
         )
     return ChapterRef(series=slugify(series), chapter=chapter)
+
+
+LOCAL_SUFFIXES = (".local", ".localhost", ".internal", ".lan", ".home", ".intranet", ".corp")
+
+
+class UnsafeUrl(ValueError):
+    """URL tidak boleh dibuka browser engine (bukan situs internet publik)."""
+
+
+def assert_public_http_url(url: str, resolve: bool = True) -> str:
+    """Tolak URL yang mengarah ke jaringan lokal/PC sendiri (audit web M3: SSRF lewat browser engine).
+
+    Wajib http/https, host berupa nama domain (bukan IP literal), bukan localhost/.local/dll., port standar, dan
+    (bila `resolve`) semua alamat DNS-nya harus alamat internet publik. Mengembalikan hostname.
+    """
+    u = urlparse(url.strip())
+    if u.scheme not in ("http", "https") or not u.hostname:
+        raise UnsafeUrl(f"bukan URL http(s): {url[:120]}")
+    host = u.hostname.lower().rstrip(".")
+    if u.username or u.password:
+        raise UnsafeUrl("URL dengan kredensial tidak diizinkan")
+    try:
+        ipaddress.ip_address(host)
+        raise UnsafeUrl("alamat IP langsung tidak diizinkan; pakai nama domain situs")
+    except ValueError as e:
+        if isinstance(e, UnsafeUrl):
+            raise
+    if host == "localhost" or host.endswith(LOCAL_SUFFIXES) or "." not in host:
+        raise UnsafeUrl(f"host lokal tidak diizinkan: {host}")
+    if u.port not in (None, 80, 443):
+        raise UnsafeUrl("port non-standar tidak diizinkan")
+    if resolve:
+        try:
+            infos = socket.getaddrinfo(host, u.port or (443 if u.scheme == "https" else 80), proto=socket.IPPROTO_TCP)
+        except OSError:
+            raise UnsafeUrl(f"domain tidak bisa di-resolve: {host}") from None
+        for info in infos:
+            addr = ipaddress.ip_address(info[4][0])
+            if not addr.is_global:
+                raise UnsafeUrl(f"{host} mengarah ke alamat non-publik")
+    return host

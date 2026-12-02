@@ -26,8 +26,14 @@ class FakeStorage:
             raise RuntimeError(f"Storage: NoSuchKey {key}")
         return self.objects[key]
 
+    def download_to(self, key, path):
+        Path(path).write_bytes(self.get_bytes(key))
+
     def head(self, key):
-        return {"ContentLength": len(self.objects[key])} if key in self.objects else None
+        if key not in self.objects:
+            return None
+        return {"ContentLength": len(self.objects[key]),
+                "LastModified": getattr(self, "objects_meta", {}).get(key)}
 
     def size(self, key):
         h = self.head(key)

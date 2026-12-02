@@ -21,3 +21,4 @@ e2e-compare/
 engine/.venv/
 legacy/collector/fonts/
 legacy/collector/.browser-profile/
+.env.*

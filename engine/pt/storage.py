@@ -84,6 +84,10 @@ class Storage:
     def get_bytes(self, key: str) -> bytes:
         return self._wrap(self._client.get_object, Bucket=self.bucket, Key=key)["Body"].read()
 
+    def download_to(self, key: str, path: Path) -> None:
+        """Unduh objek ke berkas secara streaming (tidak memuat seluruhnya ke memori)."""
+        self._wrap(self._client.download_file, self.bucket, key, str(path))
+
     def head(self, key: str) -> dict | None:
         """Metadata objek atau None bila tidak ada."""
         try:

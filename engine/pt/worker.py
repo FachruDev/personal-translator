@@ -16,23 +16,25 @@ from pathlib import Path
 
 from . import config, db, jobs
 from .detect import batch as gpu
-from .pipeline import collect_stage, context, publish_stage, translate_stage
+from .pipeline import collect_stage, context, publish_stage, request_stage, translate_stage
+from .signals import stop_file, wake, wake_file  # noqa: F401  (diekspor ulang)
 from .storage import Storage
 
 STAGES = {"collect": collect_stage.run, "translate": translate_stage.run, "publish": publish_stage.run}
-LIMITS = {"collect": 1, "translate": 2, "publish": 2}
+LIMITS = {"collect": 1, "translate": 2, "publish": 2, "request": 1}
+REMOTE_WAKE_EVERY = 30  # detik: cek penanda bangun dari web (HEAD storage, tidak membangunkan Postgres)
+BEAT_EVERY = 60         # detik: perbarui worker_heartbeat (hanya saat loop utama memang menyentuh DB)
+
+
+def remote_wake_key(owner_id: str) -> str:
+    """Objek kecil yang ditulis web saat membuat permintaan (desain web §6.2 no. 5)."""
+    return f"{owner_id}/control/wake"
 
 
 def _ts() -> str:
     return datetime.now().strftime("%H:%M:%S")
 
 
-def wake_file() -> Path:
-    return config.settings().work_dir / "wake"
-
-
-def stop_file() -> Path:
-    return config.settings().work_dir / "stop"
 
 
 def request_stop() -> bool:
@@ -49,11 +51,6 @@ def request_stop() -> bool:
     return False
 
 
-def wake() -> None:
-    """Bangunkan worker yang sedang menunggu (dipanggil `pt add`)."""
-    p = wake_file()
-    p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(str(time.time()), encoding="utf-8")
 
 
 class WorkerLock:
@@ -152,6 +149,14 @@ def run_job(st: Storage, job: dict, log) -> None:
     conn = db.LiveConn()
     label = str(job["chapter_id"])
     try:
+        if job["kind"] == "request":  # permintaan web: tanpa chapter
+            label = f"request:{(job['payload'] or {}).get('action')}"
+            log(f"{label} mulai (percobaan {job['attempts']})")
+            t0 = time.time()
+            res = request_stage.run(conn, st, job, log=lambda m: log(f"  [{label}] {m}"))
+            jobs.complete(conn, job)
+            log(f"{label} selesai dalam {time.time() - t0:.0f} dtk")
+            return
         ctx = context.load(conn, job["chapter_id"])
         label = ctx.label
         log(f"{job['kind']} {label} mulai (percobaan {job['attempts']})")
@@ -181,6 +186,9 @@ class Worker:
         self.pool = ThreadPoolExecutor(sum(LIMITS.values()))
         self.running: dict[str, list[tuple[dict, Future]]] = {k: [] for k in LIMITS}
         self._last_batch_poll = 0.0
+        self._last_beat = 0.0
+        self._remote_key: str | None = None
+        self._remote_seen = None
         self._stop = threading.Event()
 
     def backend_for(self, name: str | None = None):
@@ -241,6 +249,28 @@ class Worker:
         finally:
             conn.close()
 
+    def _beat(self, force: bool = False) -> None:
+        """Catat "worker hidup" untuk halaman pengelola web. Gagal (mis. tabel belum ada) tidak fatal."""
+        if not force and time.time() - self._last_beat < BEAT_EVERY:
+            return
+        self._last_beat = time.time()
+        try:
+            self.conn.execute(
+                """INSERT INTO worker_heartbeat (worker, info) VALUES (%s, %s::jsonb)
+                   ON CONFLICT (worker) DO UPDATE SET seen_at = now(), info = EXCLUDED.info""",
+                (jobs.WORKER_ID, '{"version": "%s"}' % __import__("pt").__version__))
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _remote_marker(self):
+        if not self._remote_key:
+            return None
+        try:
+            h = self.st.head(self._remote_key)
+            return h.get("LastModified") if h else None
+        except Exception:  # noqa: BLE001  (storage sementara tidak bisa dihubungi)
+            return self._remote_seen
+
     def _busy(self, batch_running: bool) -> bool:
         return batch_running or any(self.running.values()) or jobs.has_runnable(self.conn, list(jobs.KINDS))
 
@@ -257,6 +287,7 @@ class Worker:
         if nxt is not None:
             limit = max(self.active_poll, min(limit, (nxt - datetime.now(timezone.utc)).total_seconds() + 1))
         end = time.time() + limit
+        next_remote = time.time() + REMOTE_WAKE_EVERY
         while time.time() < end and not self._stop.is_set():
             time.sleep(1)
             if stop_file().exists():
@@ -264,6 +295,13 @@ class Worker:
             if wf.exists() and wf.stat().st_mtime != seen:
                 self.log("dibangunkan")
                 return
+            if time.time() >= next_remote:
+                next_remote = time.time() + REMOTE_WAKE_EVERY
+                marker = self._remote_marker()
+                if marker is not None and marker != self._remote_seen:
+                    self._remote_seen = marker
+                    self.log("dibangunkan dari web")
+                    return
 
     # ------------------------------------------------------------------ utama
     def run(self) -> int:
@@ -275,6 +313,12 @@ class Worker:
         self.st = Storage.from_settings()
         self.conn = db.LiveConn()
         n = jobs.requeue_expired(self.conn)
+        try:
+            self._remote_key = remote_wake_key(db.owner_id(self.conn))
+            self._remote_seen = self._remote_marker()
+        except Exception:  # noqa: BLE001
+            self._remote_key = None
+        self._beat(force=True)
         self.log(f"worker {jobs.WORKER_ID} mulai" + (f"; {n} job dengan lease habis diantrekan ulang" if n else ""))
         threading.Thread(target=self._heartbeat_loop, daemon=True).start()
         try:
@@ -289,6 +333,7 @@ class Worker:
                     self._dispatch()
                     batch_running = self._batch_tick()
                     busy = self._busy(batch_running)
+                    self._beat()
                 except Exception as e:  # noqa: BLE001  (koneksi DB putus, dsb.) -> sambung ulang
                     self.log(config.redact(f"loop: {type(e).__name__}: {e}")[:300])
                     self._reconnect()

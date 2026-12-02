@@ -23,6 +23,11 @@ CH16 = LEGACY_LIB / "the-secret-of-the-partner-next-to-you" / "ch-016"
 pytestmark = pytest.mark.skipif(not config.env("DATABASE_URL"), reason="DATABASE_URL tidak ada")
 
 
+def auth_substitution(name: str) -> dict:
+    """Skema `auth` (migrasi 0003+) dipindah ke skema sementara juga — jangan pernah sentuh skema sungguhan."""
+    return {"SCHEMA IF NOT EXISTS auth;": f"SCHEMA IF NOT EXISTS {name}_auth;", "auth.": f"{name}_auth."}
+
+
 @pytest.fixture(scope="module")
 def schema():
     import psycopg
@@ -36,7 +41,7 @@ def schema():
     try:
         from pt import db
 
-        db.migrate(log=lambda m: None)
+        db.migrate(log=lambda m: None, substitute=auth_substitution(name))
         with db.transaction() as conn:
             db.ensure_owner(conn, config.settings().owner_email)
         yield name
@@ -46,6 +51,7 @@ def schema():
         else:
             os.environ["PT_DB_SCHEMA"] = old
         with psycopg.connect(direct, autocommit=True) as c:
+            c.execute(f"DROP SCHEMA IF EXISTS {name}_auth CASCADE")
             c.execute(f"DROP SCHEMA {name} CASCADE")
 
 

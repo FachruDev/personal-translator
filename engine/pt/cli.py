@@ -31,6 +31,9 @@ def cmd_db(a) -> int:
     if a.action == "migrate":
         done = db.migrate()
         print("Migrasi:", ", ".join(done) if done else "sudah terbaru")
+    elif a.action == "grants":
+        applied = db.apply_grants()
+        print("Hak akses diterapkan:", ", ".join(applied) if applied else "tidak ada role web di database ini")
     else:
         conn = db.connect()
         try:
@@ -172,7 +175,7 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("init", help="cek .env, terapkan migrasi, buat pemilik").set_defaults(fn=cmd_init)
 
     d = sub.add_parser("db", help="migrasi database")
-    d.add_argument("action", choices=["migrate", "status"])
+    d.add_argument("action", choices=["migrate", "status", "grants"])
     d.set_defaults(fn=cmd_db)
 
     i = sub.add_parser("import-library", help="impor library lama (folder Drive) ke DB + storage")

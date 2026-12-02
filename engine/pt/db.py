@@ -124,8 +124,11 @@ def applied_migrations(conn: psycopg.Connection) -> set[str]:
     return {r["version"] for r in conn.execute("SELECT version FROM schema_migrations")}
 
 
-def migrate(directory: Path = MIGRATIONS_DIR, log=print) -> list[str]:
-    """Terapkan file `NNNN_nama.sql` yang belum tercatat, masing-masing dalam satu transaksi."""
+def migrate(directory: Path = MIGRATIONS_DIR, log=print, substitute: dict[str, str] | None = None) -> list[str]:
+    """Terapkan file `NNNN_nama.sql` yang belum tercatat, masing-masing dalam satu transaksi.
+
+    `substitute` (khusus tes): ganti teks di SQL, mis. skema tetap `auth` -> skema sementara, agar tes di skema
+    sementara tidak pernah membuat objek di skema sungguhan."""
     done: list[str] = []
     conn = connect()
     try:
@@ -139,10 +142,36 @@ def migrate(directory: Path = MIGRATIONS_DIR, log=print) -> list[str]:
                 conn.execute("SELECT pg_advisory_xact_lock(%s)", (_MIGRATION_LOCK,))
                 if conn.execute("SELECT 1 FROM schema_migrations WHERE version = %s", (version,)).fetchone():
                     continue  # diterapkan proses lain sementara kita menunggu kunci
-                conn.execute(f.read_text(encoding="utf-8"))
+                sql_text = f.read_text(encoding="utf-8")
+                for a, b in (substitute or {}).items():
+                    sql_text = sql_text.replace(a, b)
+                conn.execute(sql_text)
                 conn.execute("INSERT INTO schema_migrations (version) VALUES (%s)", (version,))
             log(f"migrasi diterapkan: {version}")
             done.append(version)
+    finally:
+        conn.close()
+    return done
+
+
+GRANTS_DIR = config.ROOT / "db" / "grants"
+
+
+def apply_grants(directory: Path = GRANTS_DIR) -> list[str]:
+    """Terapkan db/grants/<role>.sql untuk setiap role yang ADA di database ini (idempoten)."""
+    done = []
+    conn = connect()
+    try:
+        for f in sorted(directory.glob("*.sql")):
+            role = f.stem
+            if not conn.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (role,)).fetchone():
+                continue
+            with conn.transaction():
+                sql_text = f.read_text(encoding="utf-8")
+                for a, b in (substitute or {}).items():
+                    sql_text = sql_text.replace(a, b)
+                conn.execute(sql_text)
+            done.append(role)
     finally:
         conn.close()
     return done

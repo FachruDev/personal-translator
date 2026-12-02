@@ -42,10 +42,19 @@ def load_env() -> None:
     global _loaded
     if _loaded:
         return
+    from dotenv import load_dotenv
+
+    # PT_ENV=dev -> .env.dev menimpa nilai .env (branch Neon `dev`: database + storage terpisah dari produksi)
+    stage = os.environ.get("PT_ENV")
+    if stage:
+        if not stage.isalnum():
+            raise ConfigError("PT_ENV hanya boleh huruf/angka")
+        f = ROOT / f".env.{stage}"
+        if not f.exists():
+            raise ConfigError(f".env.{stage} tidak ada")
+        load_dotenv(f, override=False, encoding="utf-8-sig")
     env_file = ROOT / ".env"
     if env_file.exists():
-        from dotenv import load_dotenv
-
         load_dotenv(env_file, override=False, encoding="utf-8-sig")
     _loaded = True
 
