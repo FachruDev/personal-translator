@@ -4,3 +4,4 @@ kaggle>=2.0
 six
 pillow
 python-dotenv
+boto3

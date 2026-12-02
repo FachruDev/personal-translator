@@ -12,3 +12,5 @@ collector/.glm-job.json
 collector/fonts/
 # hasil pembanding dari tool lain (bukan kode)
 images_toonz_*/
+# hasil spike lokal
+spikes/.phase0-state.json
