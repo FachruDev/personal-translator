@@ -3,25 +3,38 @@ import Link from "next/link";
 import { Suspense } from "react";
 
 import { AutoRefresh } from "@/components/admin/auto-refresh";
-import { JobProgress } from "@/components/admin/job-progress";
+import { ChapterList } from "@/components/admin/chapter-list";
 import { GuardGpuCode, ManualGpuCode } from "@/components/admin/manual-gpu-code";
-import { RetryMenu } from "@/components/admin/retry-menu";
 import { StatusBadge } from "@/components/admin/status-badge";
+import { StatusFilterBar } from "@/components/admin/status-filter-bar";
 import { formatAgo } from "@/components/library/cards";
 import { SectionSkeleton, SectionTitle } from "@/components/ui/skeleton";
 import { contentOwnerId, requireOwner } from "@/lib/dal";
-import { adminChapters, lastBatch, recentEvents, recentRequests, workerState } from "@/lib/queries/admin";
+import {
+  adminChapters,
+  chapterStatusCounts,
+  lastBatch,
+  recentEvents,
+  recentRequests,
+  workerState,
+} from "@/lib/queries/admin";
+import { countByFilter, parseFilter } from "@/lib/status-filter";
 import { formatClock, formatDateTime } from "@/lib/time";
 
 export const metadata: Metadata = { title: "Status" };
 
-async function Overview() {
+async function Overview({ searchParams }: { searchParams: PageProps<"/admin">["searchParams"] }) {
   await requireOwner();
   const owner = await contentOwnerId();
-  const [w, batch, chapters, requests, events] = await Promise.all([
+  const filter = parseFilter((await searchParams).f);
+  // "aktif" = tampilan lama (belum terbit / 2 hari terakhir); filter lain = semua chapter berstatus itu
+  const list =
+    filter.key === "aktif" ? adminChapters(owner, true) : adminChapters(owner, false, 100, filter.statuses ?? undefined);
+  const [w, batch, chapters, counts, requests, events] = await Promise.all([
     workerState(),
     lastBatch(),
-    adminChapters(owner, true),
+    list,
+    chapterStatusCounts(owner),
     recentRequests(owner),
     recentEvents(),
   ]);
@@ -59,36 +72,18 @@ async function Overview() {
 
       <section>
         <SectionTitle action={<Link href="/admin/tambah" className="text-sm text-accent">+ Tambah chapter</Link>}>
-          Chapter (aktif & 2 hari terakhir)
+          Chapter {filter.key === "aktif" ? "(aktif & 2 hari terakhir)" : `· ${filter.label}`}
         </SectionTitle>
-        <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-surface">
-          {chapters.map((c) => (
-            <li key={c.id} className="space-y-1.5 p-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="text-sm font-medium">
-                  {c.title} · Ch. {c.number}
-                </p>
-                <StatusBadge status={c.status} />
-              </div>
-              <p className="text-xs text-muted">
-                {c.pageCount ?? "?"} hal. · {formatAgo(c.updatedAt)}
-                {c.active ? ` · job: ${c.active}` : ""}
-                {c.cost ? ` · $${c.cost.toFixed(4)}` : ""}
-              </p>
-              {c.running ? <JobProgress job={c.running} /> : null}
-              {c.status === "needs_review" ? (
-                <Link
-                  href={`/admin/periksa/${c.id}`}
-                  className="inline-block rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-accent-foreground"
-                >
-                  Periksa gambar →
-                </Link>
-              ) : null}
-              {c.error && c.status !== "published" ? <p className="text-xs text-danger">{c.error.slice(0, 240)}</p> : null}
-              <RetryMenu chapterId={c.id} />
-            </li>
-          ))}
-        </ul>
+        <div className="space-y-3">
+          <StatusFilterBar active={filter.key} counts={countByFilter(counts)} />
+          <ChapterList
+            chapters={chapters}
+            empty={filter.key === "aktif" ? "Belum ada chapter aktif." : `Tidak ada chapter di kelompok “${filter.label}”.`}
+          />
+          {filter.key !== "aktif" && chapters.length === 100 ? (
+            <p className="text-xs text-muted">Menampilkan 100 chapter terbaru di kelompok ini.</p>
+          ) : null}
+        </div>
       </section>
 
       <section>
@@ -122,10 +117,10 @@ async function Overview() {
   );
 }
 
-export default function AdminStatusPage() {
+export default function AdminStatusPage({ searchParams }: PageProps<"/admin">) {
   return (
     <Suspense fallback={<SectionSkeleton />}>
-      <Overview />
+      <Overview searchParams={searchParams} />
     </Suspense>
   );
 }

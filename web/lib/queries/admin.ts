@@ -34,7 +34,16 @@ export type AdminChapter = {
   running: RunningJob | null;
 };
 
-export async function adminChapters(ownerId: string, onlyOpen: boolean, limit = 60): Promise<AdminChapter[]> {
+/**
+ * Chapter untuk halaman pengelola. onlyOpen: belum terbit atau berubah 2 hari terakhir. statuses: hanya status ini
+ * (filter halaman Status; nilai dari lib/status-filter, bukan dari input bebas).
+ */
+export async function adminChapters(
+  ownerId: string,
+  onlyOpen: boolean,
+  limit = 60,
+  statuses?: readonly string[],
+): Promise<AdminChapter[]> {
   const r = await db.execute(sql`
     select c.id, s.slug, s.title, c.number::text as number, c.status, c.error, c.page_count, c.updated_at,
       (select string_agg(j.kind || ':' || j.status, ', ' order by j.created_at) from jobs j
@@ -45,6 +54,7 @@ export async function adminChapters(ownerId: string, onlyOpen: boolean, limit = 
         from jobs j where j.chapter_id = c.id and j.status = 'running' order by j.started_at desc limit 1) as running
     from chapters c join series s on s.id = c.series_id
     where c.owner_id = ${ownerId} ${onlyOpen ? sql`and (c.status <> 'published' or c.updated_at > now() - interval '2 days')` : sql``}
+      ${statuses?.length ? sql`and c.status in (${sql.join(statuses.map((s) => sql`${s}`), sql`, `)})` : sql``}
     order by c.updated_at desc limit ${limit}`);
   return r.rows.map((x) => ({
     id: String(x.id),
@@ -61,7 +71,13 @@ export async function adminChapters(ownerId: string, onlyOpen: boolean, limit = 
   }));
 }
 
-export type RequestRow = { id: string; status: string; action: string; createdAt: Date; error: string | null; result: unknown };
+/** Jumlah chapter per status (untuk angka di chip filter halaman Status). */
+export async function chapterStatusCounts(ownerId: string): Promise<Record<string, number>> {
+  const r = await db.execute(sql`select status, count(*)::int as n from chapters where owner_id = ${ownerId} group by status`);
+  return Object.fromEntries(r.rows.map((x) => [String(x.status), Number(x.n)]));
+}
+
+export type RequestRow ={ id: string; status: string; action: string; createdAt: Date; error: string | null; result: unknown };
 
 export async function recentRequests(ownerId: string, limit = 10): Promise<RequestRow[]> {
   const r = await db.execute(sql`
