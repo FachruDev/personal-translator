@@ -3,22 +3,36 @@
 import { useState, useTransition } from "react";
 
 import { Button, ErrorText } from "@/components/ui/field";
+import { guardGpuCode } from "@/lib/actions/admin-gpu";
 import { manualGpuCode } from "@/lib/actions/admin-requests";
 
-/**
- * Batch mode semi menunggu: ambil kode sementara (dibuat saat tombol ditekan, tidak ikut HTML halaman), salin,
- * tempel ke satu sel notebook Kaggle, lalu Run. Worker di PC mendeteksi hasilnya dan melanjutkan otomatis.
- */
-export function ManualGpuCode({ batchId }: { batchId: string }) {
+type Result = { ok: true; code: string } | { ok: false; message: string };
+
+/** Kotak kode sementara: dibuat saat tombol ditekan (tidak ikut HTML halaman), bisa disalin, lalu disembunyikan. */
+function CodeCard({
+  title,
+  steps,
+  button,
+  warning,
+  load,
+  tone = "accent",
+}: {
+  title: string;
+  steps: string[];
+  button: string;
+  warning: string;
+  load: () => Promise<Result>;
+  tone?: "accent" | "plain";
+}) {
   const [code, setCode] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [pending, start] = useTransition();
 
-  function load() {
+  function fetchCode() {
     setError(null);
     start(async () => {
-      const r = await manualGpuCode(batchId);
+      const r = await load();
       if (r.ok) setCode(r.code);
       else setError(r.message);
     });
@@ -36,12 +50,14 @@ export function ManualGpuCode({ batchId }: { batchId: string }) {
   }
 
   return (
-    <div className="mt-3 space-y-2 rounded-lg border border-accent/40 bg-surface-2 p-3 text-sm">
-      <p className="font-medium">Batch semi-manual menunggu dijalankan</p>
+    <div
+      className={`mt-3 space-y-2 rounded-lg border bg-surface-2 p-3 text-sm ${tone === "accent" ? "border-accent/40" : "border-border"}`}
+    >
+      <p className="font-medium">{title}</p>
       <ol className="list-decimal space-y-0.5 pl-5 text-xs text-muted">
-        <li>Buka notebook Kaggle (private). Accelerator: GPU T4 x2, Internet: ON.</li>
-        <li>Tempel kode di bawah ke satu sel, lalu Run.</li>
-        <li>Setelah muncul “TOTAL … dtk”, matikan sesi agar kuota GPU tidak terpakai.</li>
+        {steps.map((s) => (
+          <li key={s}>{s}</li>
+        ))}
       </ol>
       {code ? (
         <>
@@ -54,14 +70,49 @@ export function ManualGpuCode({ batchId }: { batchId: string }) {
               Sembunyikan
             </Button>
           </div>
-          <p className="text-xs text-muted">Kode ini berisi akses sementara ke gambar batch. Jangan dibagikan.</p>
+          <p className="text-xs text-muted">{warning}</p>
         </>
       ) : (
-        <Button type="button" onClick={load} pending={pending}>
-          Tampilkan kode sementara
+        <Button type="button" onClick={fetchCode} pending={pending}>
+          {button}
         </Button>
       )}
       {error ? <ErrorText>{error}</ErrorText> : null}
     </div>
+  );
+}
+
+/** Batch mode semi yang menunggu: kode sekali jalan untuk batch ini saja. */
+export function ManualGpuCode({ batchId }: { batchId: string }) {
+  return (
+    <CodeCard
+      title="Batch semi-manual menunggu dijalankan"
+      steps={[
+        "Bila notebook penjaga sedang berjalan, batch ini diambil otomatis; tidak perlu apa-apa.",
+        "Tanpa penjaga: buka notebook Kaggle (private, GPU T4 x2, Internet ON) atau Colab (T4).",
+        "Tempel kode di bawah ke satu sel lalu Run; setelah “TOTAL … dtk”, matikan sesi.",
+      ]}
+      button="Tampilkan kode batch ini"
+      warning="Kode ini berisi akses sementara ke gambar batch. Jangan dibagikan."
+      load={() => manualGpuCode(batchId)}
+    />
+  );
+}
+
+/** Notebook penjaga: satu kode per sesi (12 jam) yang mengambil setiap batch semi baru secara otomatis. */
+export function GuardGpuCode() {
+  return (
+    <CodeCard
+      tone="plain"
+      title="Notebook penjaga GPU (mode semi)"
+      steps={[
+        "Buka notebook Kaggle (private, GPU T4 x2, Internet ON) atau Colab (Runtime → T4 GPU).",
+        "Tempel kode penjaga ke satu sel lalu Run, dan biarkan tab tetap terbuka.",
+        "Setiap batch semi baru diproses otomatis. Hentikan sel bila selesai; kode berlaku 12 jam.",
+      ]}
+      button="Tampilkan kode penjaga"
+      warning="Selama 12 jam kode ini bisa mengakses gambar setiap batch semi. Jangan dibagikan; notebook harus private."
+      load={guardGpuCode}
+    />
   );
 }

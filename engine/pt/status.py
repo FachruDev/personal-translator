@@ -61,8 +61,9 @@ def render(s: dict) -> str:
         lines.append(f"Batch GPU terakhir: {str(b['id'])[:8]} {b['status']} ({b['page_count']} hal., mode {mode}, "
                      f"kernel v{b['kernel_version']}, {config.wib(b['created_at']):%d/%m %H:%M} WIB)")
     if s.get("gpu_code"):
-        lines.append("Batch semi menunggu: tempel kode ini ke satu sel notebook Kaggle (GPU T4 x2, Internet ON) "
-                     "lalu Run:")
+        lines.append("Batch semi menunggu. Notebook penjaga yang sedang jalan akan mengambilnya otomatis; tanpa "
+                     "penjaga, tempel kode ini ke satu sel notebook Kaggle/Colab (GPU, Internet ON) lalu Run "
+                     "(kode penjaga: tool gpu_guard):")
         lines.append(s["gpu_code"])
     lines.append("")
     for c in s["chapters"]:

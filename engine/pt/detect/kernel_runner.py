@@ -26,10 +26,9 @@ import subprocess as _sp
 import sys as _sys
 import time as _time
 import traceback as _tb
+import urllib.error as _ue
 import urllib.request as _ur
 from concurrent.futures import ThreadPoolExecutor as _Pool
-
-MANIFEST_URL = __PT_MANIFEST_URL__
 
 
 def _get(u):
@@ -98,15 +97,21 @@ def _chapter(ch, st, work, n, total):
     return res
 
 
-def _main():
-    t0 = _time.time()
+def _pip():
     if not _os.environ.get("PT_RUNNER_NO_PIP"):
         _sp.run([_sys.executable, "-m", "pip", "install", "-q", "transformers>=4.57"], check=False)
-    m = _json.loads(_get(MANIFEST_URL))
+
+
+def _load_stages():
+    """Satu instance model per GPU (T4 x2 -> 2); CPU bila tidak ada GPU."""
     import torch as _torch
     n_gpu = _torch.cuda.device_count() if _torch.cuda.is_available() else 0
     devices = [f"cuda:{i}" for i in range(n_gpu)] or ["cpu"]
-    stages = [Stage1(device=d, log=lambda s: print(s, flush=True)) for d in devices]
+    return [Stage1(device=d, log=lambda s: print(s, flush=True)) for d in devices]
+
+
+def _run_batch(m, stages, t0):
+    devices = [s.device for s in stages]
     chapters = m["chapters"]
     workers = max(1, min(int(m.get("workers") or 1), len(chapters)))
     print("batch", m["batch_id"], "perangkat", devices, "worker", workers, "chapter", len(chapters),
@@ -125,13 +130,89 @@ def _main():
     summary["seconds"] = round(_time.time() - t0, 1)
     _put(m["put_result"], _json.dumps(summary).encode(), "application/json")
     print("TOTAL", summary["seconds"], "dtk", flush=True)
+    return summary
+'''
+
+# Satu batch (kode sementara per batch / kernel Kaggle mode auto).
+BATCH_TAIL = r'''
+MANIFEST_URL = __PT_MANIFEST_URL__
+
+
+def _main():
+    t0 = _time.time()
+    _pip()
+    m = _json.loads(_get(MANIFEST_URL))
+    _run_batch(m, _load_stages(), t0)
 
 
 _main()
 '''
 
+# Notebook penjaga: jalan terus, mengambil setiap batch mode semi baru lewat penunjuk di storage. `PT_POINTER`
+# (URL presigned ke <owner>/control/gpu-next.json) didefinisikan oleh baris kode penjaga sebelum skrip ini di-exec.
+GUARD_TAIL = r'''
+
+def _guard(pointer, poll=None):
+    poll = poll or float(_os.environ.get("PT_GUARD_POLL") or 30)
+    t0 = _time.time()
+    _pip()
+    stages, done, last_note = None, set(), 0.0
+    print("Penjaga GPU aktif: menunggu batch semi baru (cek tiap", int(poll), "dtk). Hentikan sel untuk berhenti.",
+          flush=True)
+    while True:
+        try:
+            p = _json.loads(_get(pointer) or b"{}")
+        except _ue.HTTPError as e:
+            if e.code in (401, 403):
+                print("Kode penjaga kedaluwarsa (berlaku 12 jam). Ambil kode penjaga baru di halaman Status.",
+                      flush=True)
+                return done
+            p = {}  # 404: belum pernah ada batch semi
+        except Exception as e:
+            print("cek penunjuk gagal:", repr(e)[:120], flush=True)
+            _time.sleep(poll)
+            continue
+        bid = p.get("batch_id")
+        if bid and p.get("manifest") and bid not in done:
+            try:
+                m = _json.loads(_get(p["manifest"]))
+                if stages is None:  # model dimuat sekali per sesi
+                    stages = _load_stages()
+                _run_batch(m, stages, _time.time())
+            except Exception:
+                _tb.print_exc()
+            done.add(bid)
+            continue
+        if _time.time() - last_note > 600:
+            last_note = _time.time()
+            print(_time.strftime("%H:%M"), "menunggu batch semi baru...", len(done), "batch selesai sejauh ini",
+                  flush=True)
+        _time.sleep(poll)
+
+
+_guard(PT_POINTER)
+'''
+
+HEADER = "# Dibuat otomatis oleh personal-translator (pt.detect.kernel_runner). Jangan diedit di Kaggle/Colab.\n"
+
+
+def _stage1() -> str:
+    return (Path(__file__).with_name("stage1.py")).read_text(encoding="utf-8")
+
+
+def runner_body(manifest_url: str) -> str:
+    """Inti + ekor satu batch (tanpa stage1; dipakai tes dengan Stage1 palsu)."""
+    return RUNNER + BATCH_TAIL.replace(PLACEHOLDER, json.dumps(manifest_url))
+
+
+def guard_body() -> str:
+    return RUNNER + GUARD_TAIL
+
 
 def build_source(manifest_url: str) -> str:
-    stage1 = (Path(__file__).with_name("stage1.py")).read_text(encoding="utf-8")
-    return ("# Dibuat otomatis oleh personal-translator (pt.detect.kernel_runner). Jangan diedit di Kaggle.\n"
-            + stage1 + RUNNER.replace(PLACEHOLDER, json.dumps(manifest_url)))
+    return HEADER + _stage1() + runner_body(manifest_url)
+
+
+def build_guard_source() -> str:
+    """Skrip notebook penjaga (tanpa URL/rahasia di dalamnya; penunjuk diberikan oleh baris kode penjaga)."""
+    return HEADER + _stage1() + guard_body()

@@ -72,6 +72,25 @@ def import_chapter(path: str, series: str, chapter: str, title: str | None = Non
 
 
 @mcp.tool()
+def gpu_guard() -> dict:
+    """Kode notebook penjaga GPU (mode semi), berlaku 12 jam: tempel SEKALI ke sel notebook Kaggle (GPU, Internet
+    ON, private) atau Google Colab (T4) lalu Run. Sel itu jalan terus dan otomatis memproses setiap batch semi baru
+    (tidak perlu menempel kode per batch). Hentikan sel untuk berhenti; setelah 12 jam ambil kode baru."""
+    def run():
+        from . import db
+        from .detect import batch as gpu
+        from .storage import Storage
+
+        conn = db.connect()
+        try:
+            owner = db.owner_id(conn)
+        finally:
+            conn.close()
+        return {"ok": True, "code": gpu.guard_code(Storage.from_settings(), owner), "valid_hours": 12}
+    return _safe(run)
+
+
+@mcp.tool()
 def review_chapter(chapter: str, delete: list[int] | None = None, proceed: bool = True) -> dict:
     """Chapter "<seri>/<nomor>" yang menunggu diperiksa (status needs_review, dari opsi review=True): hapus
     halaman bernomor `delete` (nomor halaman; sisanya diberi nomor ulang), lalu bila proceed lanjut ke scan GPU."""

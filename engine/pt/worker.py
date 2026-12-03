@@ -336,6 +336,10 @@ class Worker:
             self._remote_seen = self._remote_marker()
         except Exception:  # noqa: BLE001
             self._remote_key = None
+        try:  # notebook penjaga (mode semi): skrip terbaru + penunjuk batch aktif
+            gpu.prepare_guard(self.conn, self.st, db.owner_id(self.conn))
+        except Exception as e:  # noqa: BLE001
+            self.log(config.redact(f"penjaga GPU belum siap: {type(e).__name__}: {e}"[:200]))
         self._beat(force=True)
         self.log(f"worker {jobs.WORKER_ID} mulai" + (f"; {n} job dengan lease habis diantrekan ulang" if n else ""))
         threading.Thread(target=self._heartbeat_loop, daemon=True).start()

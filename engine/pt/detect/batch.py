@@ -14,7 +14,7 @@ from datetime import datetime, timedelta, timezone
 from .. import config, jobs, progress
 from ..storage import Storage
 from .backends import is_manual, name_for_mode
-from .kernel_runner import build_source
+from .kernel_runner import build_guard_source, build_source
 
 PRESIGN_EXPIRES = 12 * 3600  # cukup untuk antre GPU + run; kernel lewat 2 jam dihentikan Kaggle
 BATCH_TIMEOUT = timedelta(hours=3)
@@ -75,6 +75,45 @@ def _prefix(owner_id, batch_id) -> str:
 def script_key(owner_id, batch_id) -> str:
     """Skrip kernel batch mode semi (sama persis dengan yang di-push ke Kaggle pada mode auto)."""
     return _prefix(owner_id, batch_id) + "run.py"
+
+
+# ------------------------------------------------------------------ notebook penjaga (mode semi)
+def guard_key(owner_id) -> str:
+    """Skrip notebook penjaga: tanpa URL/rahasia, sama untuk semua sesi (diunggah ulang saat worker mulai)."""
+    return f"{owner_id}/control/gpu-guard.py"
+
+
+def pointer_key(owner_id) -> str:
+    """Penunjuk batch semi yang sedang menunggu: {"batch_id", "manifest": URL presigned} atau {"batch_id": null}."""
+    return f"{owner_id}/control/gpu-next.json"
+
+
+def publish_guard(st: Storage, owner_id) -> None:
+    st.put_bytes(guard_key(owner_id), build_guard_source().encode("utf-8"), "text/x-python")
+
+
+def set_pointer(st: Storage, owner_id, batch_id: str | None = None, manifest_key: str | None = None) -> None:
+    body = {"batch_id": batch_id,
+            "manifest": st.presign_get(manifest_key, PRESIGN_EXPIRES) if batch_id and manifest_key else None}
+    st.put_bytes(pointer_key(owner_id), json.dumps(body).encode(), "application/json")
+
+
+def prepare_guard(conn, st: Storage, owner_id) -> None:
+    """Saat worker mulai: unggah skrip penjaga terbaru dan samakan penunjuk dengan batch semi yang sedang aktif."""
+    publish_guard(st, owner_id)
+    b = running_batch(conn)
+    if b and is_manual(b["backend"]):
+        set_pointer(st, owner_id, str(b["id"]), _prefix(owner_id, b["id"]) + "manifest.json")
+    else:
+        set_pointer(st, owner_id)
+
+
+def guard_code(st: Storage, owner_id) -> str:
+    """Satu baris kode notebook penjaga (berlaku 12 jam): unduh skrip penjaga lalu jalankan terus; setiap batch
+    semi baru diambil otomatis lewat penunjuk. Dibuat saat diminta, tidak disimpan."""
+    ptr = st.presign_get(pointer_key(owner_id), PRESIGN_EXPIRES)
+    src = st.presign_get(guard_key(owner_id), PRESIGN_EXPIRES)
+    return f'PT_POINTER = "{ptr}"; import urllib.request as u; exec(u.urlopen("{src}").read().decode("utf-8"))'
 
 
 def manual_code(st: Storage, batch: dict) -> str | None:
@@ -150,8 +189,9 @@ def start(conn, st: Storage, backend, picked: list[dict], log=print) -> str:
         key = _prefix(owner_id, batch_id) + "manifest.json"
         st.put_bytes(key, json.dumps(manifest).encode(), "application/json")
         source = build_source(st.presign_get(key, PRESIGN_EXPIRES))
-        if is_manual(backend.name):  # mode semi: skrip diambil lewat kode sementara (manual_code)
+        if is_manual(backend.name):  # mode semi: kode sementara per batch (manual_code) atau notebook penjaga
             st.put_bytes(script_key(owner_id, batch_id), source.encode("utf-8"), "text/x-python")
+            set_pointer(st, owner_id, batch_id, key)
         version = backend.push(source)
     except Exception as e:  # noqa: BLE001
         _fail_batch(conn, batch_id, e)
@@ -235,7 +275,18 @@ def sync_progress(conn, st: Storage, prefix: str, still: list[dict], kernel_stat
 
 
 def poll(conn, st: Storage, backend, batch: dict, log=print) -> str:
-    """Periksa batch berjalan; selesaikan chapter yang hasilnya sudah ada. Mengembalikan status batch."""
+    """Periksa batch berjalan; selesaikan chapter yang hasilnya sudah ada. Mengembalikan status batch.
+    Batch semi yang berakhir: penunjuk notebook penjaga dikosongkan agar batch itu tidak diambil lagi."""
+    status = _poll(conn, st, backend, batch, log)
+    if status != "running" and is_manual(backend.name):
+        try:
+            set_pointer(st, str(batch["owner_id"]))
+        except Exception:  # noqa: BLE001  (penjaga hanya akan mengulang batch yang sudah selesai: boros, tidak rusak)
+            pass
+    return status
+
+
+def _poll(conn, st: Storage, backend, batch: dict, log=print) -> str:
     batch_id, owner_id = str(batch["id"]), str(batch["owner_id"])
     prefix = _prefix(owner_id, batch_id)
     pending = conn.execute("SELECT * FROM jobs WHERE batch_id = %s AND status = 'running'", (batch_id,)).fetchall()

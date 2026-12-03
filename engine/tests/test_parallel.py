@@ -62,11 +62,16 @@ class Stage1:
 
 class _Store(BaseHTTPRequestHandler):
     objects: dict[str, bytes] = {}
+    forbidden: set[str] = set()  # path yang menjawab 403 (URL presigned kedaluwarsa)
 
     def log_message(self, *a):  # senyap
         pass
 
     def do_GET(self):
+        if self.path in self.forbidden:
+            self.send_response(403)
+            self.end_headers()
+            return
         data = self.objects.get(self.path)
         self.send_response(200 if data is not None else 404)
         self.end_headers()
@@ -88,6 +93,7 @@ def _png() -> bytes:
 @pytest.fixture
 def store():
     _Store.objects = {}
+    _Store.forbidden = set()
     srv = ThreadingHTTPServer(("127.0.0.1", 0), _Store)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     yield srv, f"http://127.0.0.1:{srv.server_address[1]}"
@@ -114,7 +120,7 @@ def test_kernel_runs_chapters_in_parallel(store, tmp_path, monkeypatch):
     fake_torch = types.SimpleNamespace(cuda=types.SimpleNamespace(is_available=lambda: False,
                                                                   device_count=lambda: 0))
     monkeypatch.setitem(sys.modules, "torch", fake_torch)
-    source = FAKE_STAGE1 + kernel_runner.RUNNER.replace(kernel_runner.PLACEHOLDER, json.dumps(f"{base}/manifest"))
+    source = FAKE_STAGE1 + kernel_runner.runner_body(f"{base}/manifest")
     ns: dict = {"__name__": "kernel"}
     t0 = time.time()
     exec(compile(source, "kernel", "exec"), ns)  # noqa: S102  (kode kernel buatan sendiri, model palsu)
@@ -130,6 +136,77 @@ def test_kernel_runs_chapters_in_parallel(store, tmp_path, monkeypatch):
         assert prog["phase"] == "upload" and prog["done"] == prog["total"] == 2
     summary = json.loads(_Store.objects["/result"])
     assert summary["workers"] == 3 and len(summary["chapters"]) == 4
+
+
+def test_guard_runs_new_batches_until_code_expires(store, tmp_path, monkeypatch):
+    """Notebook penjaga: ambil batch dari penunjuk, lewati batch yang sudah dikerjakan, berhenti saat 403."""
+    _, base = store
+
+    def batch(bid, n):
+        chs = []
+        for c in range(n):
+            cid = f"{bid}-ch{c}"
+            _Store.objects[f"/raw/{cid}/001.png"] = _png()
+            chs.append({"chapter_id": cid, "put_det": f"{base}/det/{cid}", "put_result": f"{base}/result/{cid}",
+                        "pages": [{"idx": 1, "name": "001.png", "get": f"{base}/raw/{cid}/001.png",
+                                   "put_clean": f"{base}/clean/{cid}/001.webp"}]})
+        _Store.objects[f"/manifest/{bid}"] = json.dumps({"batch_id": bid, "chapters": chs, "workers": 2,
+                                                         "put_result": f"{base}/summary/{bid}"}).encode()
+
+    batch("b1", 2)
+    batch("b2", 1)
+    seen: list[str] = []
+
+    class Ptr(_Store):
+        def do_GET(self):
+            if self.path == "/pointer":
+                seen.append("x")
+                if len(seen) <= 2:      # dua kali: batch b1 (yang kedua harus dilewati, sudah dikerjakan)
+                    body = {"batch_id": "b1", "manifest": f"{base}/manifest/b1"}
+                elif len(seen) == 3:    # lalu batch b2
+                    body = {"batch_id": "b2", "manifest": f"{base}/manifest/b2"}
+                elif len(seen) == 4:    # batch selesai: penunjuk dikosongkan
+                    body = {"batch_id": None}
+                else:                   # kode penjaga kedaluwarsa
+                    self.send_response(403)
+                    self.end_headers()
+                    return
+                data = json.dumps(body).encode()
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(data)
+                return
+            super().do_GET()
+
+    store[0].RequestHandlerClass = Ptr
+    monkeypatch.setenv("PT_RUNNER_NO_PIP", "1")
+    monkeypatch.setenv("PT_RUNNER_WORK", str(tmp_path))
+    monkeypatch.setenv("PT_GUARD_POLL", "0.05")
+    monkeypatch.setitem(sys.modules, "torch", types.SimpleNamespace(
+        cuda=types.SimpleNamespace(is_available=lambda: False, device_count=lambda: 0)))
+    ns: dict = {"__name__": "guard", "PT_POINTER": f"{base}/pointer"}
+    exec(compile(FAKE_STAGE1 + kernel_runner.guard_body(), "guard", "exec"), ns)  # noqa: S102
+
+    assert json.loads(_Store.objects["/summary/b1"])["chapters"][0]["ok"]
+    assert len(json.loads(_Store.objects["/summary/b2"])["chapters"]) == 1
+    for cid in ("b1-ch0", "b1-ch1", "b2-ch0"):
+        assert json.loads(_Store.objects[f"/result/{cid}"])["ok"]
+    assert len(seen) == 5  # berhenti sendiri setelah 403
+
+
+def test_guard_code_and_pointer():
+    st = FakeStorage()
+    code = gpu.guard_code(st, "u1")
+    assert code.startswith('PT_POINTER = "fake://get/u1/control/gpu-next.json"; import urllib.request as u; exec(')
+    assert "u1/control/gpu-guard.py" in code
+    gpu.set_pointer(st, "u1", "b9", "u1/batches/b9/manifest.json")
+    assert json.loads(st.objects["u1/control/gpu-next.json"]) == {
+        "batch_id": "b9", "manifest": "fake://get/u1/batches/b9/manifest.json"}
+    gpu.set_pointer(st, "u1")
+    assert json.loads(st.objects["u1/control/gpu-next.json"]) == {"batch_id": None, "manifest": None}
+    gpu.publish_guard(st, "u1")
+    src = st.objects["u1/control/gpu-guard.py"].decode()
+    assert "_guard(PT_POINTER)" in src and "class Stage1" in src and "X-Amz" not in src  # tanpa URL/rahasia
 
 
 # ------------------------------------------------------------------ batch per mode GPU + kode sementara

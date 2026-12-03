@@ -4,7 +4,7 @@ import { Suspense } from "react";
 
 import { AutoRefresh } from "@/components/admin/auto-refresh";
 import { JobProgress } from "@/components/admin/job-progress";
-import { ManualGpuCode } from "@/components/admin/manual-gpu-code";
+import { GuardGpuCode, ManualGpuCode } from "@/components/admin/manual-gpu-code";
 import { RetryMenu } from "@/components/admin/retry-menu";
 import { StatusBadge } from "@/components/admin/status-badge";
 import { formatAgo } from "@/components/library/cards";
@@ -53,6 +53,7 @@ async function Overview() {
           ) : (
             <p className="text-sm text-muted">Belum ada</p>
           )}
+          <GuardGpuCode />
         </div>
       </div>
 
