@@ -192,11 +192,13 @@ def _launch_options() -> dict:
 
 
 async def collect_async(url: str, adapter: BaseAdapter | None = None, show_browser: bool = False,
-                        challenge_wait_s: int = 180, log: Callable[[str], None] = print) -> CollectResult:
+                        challenge_wait_s: int = 180, log: Callable[[str], None] = print,
+                        profile: Path | None = None) -> CollectResult:
+    """profile: folder profil Chromium (slot collect paralel, lihat profiles.py); bawaan = profil utama."""
     from playwright.async_api import async_playwright
 
     adapter = adapter or adapter_for(url)
-    pdir = profile_dir()
+    pdir = profile or profile_dir()
     pdir.mkdir(parents=True, exist_ok=True)
     t0 = time.time()
     async with async_playwright() as pw:
@@ -246,8 +248,15 @@ async def collect_async(url: str, adapter: BaseAdapter | None = None, show_brows
 
 
 def collect(url: str, **kw) -> CollectResult:
-    """Versi sinkron dari `collect_async` (untuk worker/CLI)."""
-    return asyncio.run(collect_async(url, **kw))
+    """Versi sinkron dari `collect_async` (untuk worker/CLI). Tanpa `profile`: meminjam satu slot profil
+    (profiles.acquire) sehingga beberapa thread worker bisa collect bersamaan."""
+    if kw.get("profile") is not None or kw.get("show_browser"):
+        # browser tampil = verifikasi manual: pakai profil utama agar cookie-nya ikut tersalin ke semua slot
+        return asyncio.run(collect_async(url, **kw))
+    from .profiles import acquire
+
+    with acquire(log=kw.get("log") or print) as pdir:
+        return asyncio.run(collect_async(url, **{**kw, "profile": pdir}))
 
 
 async def _verify_async(url: str, wait_s: int, log) -> bool:

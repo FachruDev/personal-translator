@@ -27,11 +27,15 @@ MAX_TRANSLATE_WORKERS = 10
 
 def limits() -> dict[str, int]:
     """Job paralel per jenis. Translate: 1 worker = 1 chapter, jumlah dari engine.json "translate_workers".
-    Laju total permintaan GLM tetap dibatasi bersama di translate/llm.py (pace)."""
+    Laju total permintaan GLM tetap dibatasi bersama di translate/llm.py (pace).
+    Collect: 1 worker = 1 chapter = 1 slot profil browser (engine.json "collect_workers", collect/profiles.py)."""
+    from .collect.profiles import collect_workers
+
     out = dict(LIMITS)
     n = config.engine_options().get("translate_workers")
     if isinstance(n, int) and 1 <= n <= MAX_TRANSLATE_WORKERS:
         out["translate"] = n
+    out["collect"] = collect_workers()
     return out
 REMOTE_WAKE_EVERY = 30  # detik: cek penanda bangun dari web (HEAD storage, tidak membangunkan Postgres)
 BEAT_EVERY = 60         # detik: perbarui worker_heartbeat (hanya saat loop utama memang menyentuh DB)

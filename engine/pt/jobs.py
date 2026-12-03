@@ -23,6 +23,9 @@ RUNNING_STATUS = {"collect": "collecting", "detect": "detecting", "translate": "
 DONE_STATUS = {"collect": "collected", "detect": "detected", "translate": "translated", "publish": "published"}
 ACTIVE = ("queued", "running")
 REVIEW_STATUS = "needs_review"  # chapter ditahan setelah collect sampai pemilik memeriksa gambarnya
+# Hasil job hanya dicatat bila job masih dipegang pemanggil (locked_by sama dengan saat diambil). Tanpa ini, thread
+# worker lama yang masih berjalan setelah restart bisa menandai "queued"/"done" job yang sudah diambil worker baru.
+_OWNED = "locked_by IS NOT DISTINCT FROM %s"
 LEASE = timedelta(minutes=15)
 BACKOFF_S = (60, 240, 900, 900, 900)
 
@@ -93,10 +96,12 @@ def heartbeat(conn, job_ids: list, lease: timedelta = LEASE) -> None:
 
 
 def complete(conn, job: dict, next_payload: dict | None = None) -> str | None:
-    """Tandai selesai, perbarui status chapter, dan antrekan tahap berikutnya. Mengembalikan id job berikutnya."""
+    """Tandai selesai, perbarui status chapter, dan antrekan tahap berikutnya. Mengembalikan id job berikutnya.
+    Hanya berlaku bila job masih dipegang pemanggil (lihat _OWNED)."""
     with conn.transaction():
-        conn.execute("UPDATE jobs SET status = 'done', finished_at = now(), locked_until = NULL WHERE id = %s",
-                     (job["id"],))
+        if not conn.execute("UPDATE jobs SET status = 'done', finished_at = now(), locked_until = NULL "
+                            f"WHERE id = %s AND {_OWNED} RETURNING id", (job["id"], job.get("locked_by"))).fetchone():
+            return None
         if job["chapter_id"]:
             set_chapter_status(conn, job["chapter_id"], DONE_STATUS[job["kind"]])
         nxt = NEXT_KIND[job["kind"]]
@@ -137,12 +142,15 @@ def fail(conn, job: dict, exc: BaseException) -> str:
     status, run_after = classify(exc, job["attempts"], job["max_attempts"])
     with conn.transaction():
         if status in ("queued", "paused"):
-            conn.execute("""UPDATE jobs SET status = 'queued', error = %s, run_after = %s, locked_by = NULL,
-                                   locked_until = NULL, batch_id = NULL WHERE id = %s""",
-                         (msg, run_after, job["id"]))
+            row = conn.execute(f"""UPDATE jobs SET status = 'queued', error = %s, run_after = %s, locked_by = NULL,
+                                          locked_until = NULL, batch_id = NULL WHERE id = %s AND {_OWNED}
+                                   RETURNING id""", (msg, run_after, job["id"], job.get("locked_by"))).fetchone()
         else:
-            conn.execute("""UPDATE jobs SET status = %s, error = %s, finished_at = now(), locked_until = NULL
-                            WHERE id = %s""", (status, msg, job["id"]))
+            row = conn.execute(f"""UPDATE jobs SET status = %s, error = %s, finished_at = now(), locked_until = NULL
+                                   WHERE id = %s AND {_OWNED} RETURNING id""",
+                               (status, msg, job["id"], job.get("locked_by"))).fetchone()
+        if not row:  # job sudah dilepas/diambil worker lain (mis. thread worker lama setelah restart): jangan ubah
+            return "stale"
         if job["chapter_id"]:
             chapter_status = CHAPTER_STATUS_FOR.get(status) or ("queued" if job["kind"] == "collect"
                                                                 else DONE_STATUS[_prev(job["kind"])])

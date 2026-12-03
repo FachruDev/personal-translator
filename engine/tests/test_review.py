@@ -49,6 +49,22 @@ def test_review_deletes_renumbers_and_proceeds(conn):  # noqa: F811
                         (cid,)).fetchone()
 
 
+def test_stale_worker_cannot_overwrite_reclaimed_job(conn):  # noqa: F811
+    """Thread worker lama (setelah restart) gagal belakangan: job yang sudah diambil worker baru tidak boleh berubah."""
+    owner, cid = _mk_chapter(conn, 34)
+    jobs.enqueue(conn, owner, cid, "collect")
+    old = jobs.claim(conn, ["collect"], worker="lama:1")
+    conn.execute("UPDATE jobs SET status = 'queued', locked_by = NULL WHERE id = %s", (old["id"],))  # _release_own
+    new = jobs.claim(conn, ["collect"], worker="baru:2")
+    assert new["id"] == old["id"]
+    assert jobs.fail(conn, old, RuntimeError("cannot schedule new futures after shutdown")) == "stale"
+    assert jobs.complete(conn, old) is None
+    row = conn.execute("SELECT status, locked_by FROM jobs WHERE id = %s", (new["id"],)).fetchone()
+    assert (row["status"], row["locked_by"]) == ("running", "baru:2")
+    jobs.complete(conn, new)  # pemilik sebenarnya tetap bisa menyelesaikan
+    assert conn.execute("SELECT status FROM jobs WHERE id = %s", (new["id"],)).fetchone()["status"] == "done"
+
+
 def test_review_guards(conn):  # noqa: F811
     st = FakeStorage()
     owner, cid = _mk_chapter(conn, 33)
