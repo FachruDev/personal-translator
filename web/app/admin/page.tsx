@@ -3,12 +3,14 @@ import Link from "next/link";
 import { Suspense } from "react";
 
 import { AutoRefresh } from "@/components/admin/auto-refresh";
+import { ManualGpuCode } from "@/components/admin/manual-gpu-code";
 import { RetryMenu } from "@/components/admin/retry-menu";
 import { StatusBadge } from "@/components/admin/status-badge";
 import { formatAgo } from "@/components/library/cards";
 import { SectionSkeleton, SectionTitle } from "@/components/ui/skeleton";
 import { contentOwnerId, requireOwner } from "@/lib/dal";
 import { adminChapters, lastBatch, recentEvents, recentRequests, workerState } from "@/lib/queries/admin";
+import { formatClock, formatDateTime } from "@/lib/time";
 
 export const metadata: Metadata = { title: "Status" };
 
@@ -37,10 +39,16 @@ async function Overview() {
         <div className="rounded-xl border border-border p-4">
           <p className="text-xs text-muted">Batch GPU terakhir</p>
           {batch ? (
-            <p className="text-sm">
-              <StatusBadge status={batch.status === "done" ? "done" : batch.status} /> {batch.pages} hal. ·{" "}
-              {batch.gpuSeconds ? `${Math.round(batch.gpuSeconds)} dtk` : "—"} · {formatAgo(batch.createdAt)}
-            </p>
+            <>
+              <p className="text-sm">
+                <StatusBadge status={batch.status === "done" ? "done" : batch.status} /> {batch.pages} hal. ·{" "}
+                {batch.backend === "colab" ? "semi-manual" : "otomatis"} ·{" "}
+                {batch.gpuSeconds ? `${Math.round(batch.gpuSeconds)} dtk` : "—"} · {formatDateTime(batch.createdAt)} WIB
+              </p>
+              {batch.backend === "colab" && (batch.status === "running" || batch.status === "preparing") ? (
+                <ManualGpuCode batchId={batch.id} />
+              ) : null}
+            </>
           ) : (
             <p className="text-sm text-muted">Belum ada</p>
           )}
@@ -90,11 +98,11 @@ async function Overview() {
       </section>
 
       <section>
-        <SectionTitle>Kejadian terbaru</SectionTitle>
+        <SectionTitle>Kejadian terbaru (WIB)</SectionTitle>
         <ul className="space-y-1 font-mono text-xs">
           {events.map((e, i) => (
             <li key={i} className={e.level === "error" ? "text-danger" : e.level === "warn" ? "text-accent" : "text-muted"}>
-              {e.at.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" })} {e.message.slice(0, 200)}
+              {formatClock(e.at)} {e.message.slice(0, 200)}
             </li>
           ))}
         </ul>

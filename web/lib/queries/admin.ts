@@ -3,6 +3,7 @@ import "server-only";
 import { sql } from "drizzle-orm";
 
 import { db } from "@/lib/db";
+import { SQL_TIME_ZONE } from "@/lib/time";
 
 /** Kueri area pengelola (dipanggil hanya setelah requireOwner). */
 
@@ -89,7 +90,7 @@ export async function lastBatch() {
 
 export async function costSummary(ownerId: string) {
   const months = await db.execute(sql`
-    select to_char(date_trunc('month', u.created_at), 'YYYY-MM') as month,
+    select to_char(date_trunc('month', u.created_at at time zone ${SQL_TIME_ZONE}), 'YYYY-MM') as month,
            coalesce(sum(u.cost_usd), 0) as cost, coalesce(sum(u.input_tokens), 0) as input_tokens,
            coalesce(sum(u.output_tokens), 0) as output_tokens, coalesce(sum(u.gpu_seconds), 0) as gpu_seconds,
            count(*) filter (where u.provider not in ('kaggle', 'colab', 'fake')) as requests
