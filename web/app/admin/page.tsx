@@ -3,6 +3,7 @@ import Link from "next/link";
 import { Suspense } from "react";
 
 import { AutoRefresh } from "@/components/admin/auto-refresh";
+import { JobProgress } from "@/components/admin/job-progress";
 import { ManualGpuCode } from "@/components/admin/manual-gpu-code";
 import { RetryMenu } from "@/components/admin/retry-menu";
 import { StatusBadge } from "@/components/admin/status-badge";
@@ -73,6 +74,15 @@ async function Overview() {
                 {c.active ? ` · job: ${c.active}` : ""}
                 {c.cost ? ` · $${c.cost.toFixed(4)}` : ""}
               </p>
+              {c.running ? <JobProgress job={c.running} /> : null}
+              {c.status === "needs_review" ? (
+                <Link
+                  href={`/admin/periksa/${c.id}`}
+                  className="inline-block rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-accent-foreground"
+                >
+                  Periksa gambar →
+                </Link>
+              ) : null}
               {c.error && c.status !== "published" ? <p className="text-xs text-danger">{c.error.slice(0, 240)}</p> : null}
               <RetryMenu chapterId={c.id} />
             </li>

@@ -3,6 +3,7 @@ import "server-only";
 import { sql } from "drizzle-orm";
 
 import { db } from "@/lib/db";
+import type { RunningJob } from "@/lib/progress";
 import { SQL_TIME_ZONE } from "@/lib/time";
 
 /** Kueri area pengelola (dipanggil hanya setelah requireOwner). */
@@ -29,6 +30,8 @@ export type AdminChapter = {
   updatedAt: Date;
   active: string | null;
   cost: number;
+  /** Job yang sedang berjalan beserta progresnya (null bila tidak ada). */
+  running: RunningJob | null;
 };
 
 export async function adminChapters(ownerId: string, onlyOpen: boolean, limit = 60): Promise<AdminChapter[]> {
@@ -36,7 +39,10 @@ export async function adminChapters(ownerId: string, onlyOpen: boolean, limit = 
     select c.id, s.slug, s.title, c.number::text as number, c.status, c.error, c.page_count, c.updated_at,
       (select string_agg(j.kind || ':' || j.status, ', ' order by j.created_at) from jobs j
         where j.chapter_id = c.id and j.status in ('queued','running')) as active,
-      (select coalesce(sum(u.cost_usd), 0) from usage u join jobs j on j.id = u.job_id where j.chapter_id = c.id) as cost
+      (select coalesce(sum(u.cost_usd), 0) from usage u join jobs j on j.id = u.job_id where j.chapter_id = c.id) as cost,
+      (select jsonb_build_object('kind', j.kind, 'attempts', j.attempts, 'max', j.max_attempts, 'started', j.started_at,
+                                 'progress', j.payload->'progress', 'last_error', j.payload->>'last_error')
+        from jobs j where j.chapter_id = c.id and j.status = 'running' order by j.started_at desc limit 1) as running
     from chapters c join series s on s.id = c.series_id
     where c.owner_id = ${ownerId} ${onlyOpen ? sql`and (c.status <> 'published' or c.updated_at > now() - interval '2 days')` : sql``}
     order by c.updated_at desc limit ${limit}`);
@@ -51,6 +57,7 @@ export async function adminChapters(ownerId: string, onlyOpen: boolean, limit = 
     updatedAt: new Date(String(x.updated_at)),
     active: (x.active as string | null) ?? null,
     cost: Number(x.cost),
+    running: (x.running as RunningJob | null) ?? null,
   }));
 }
 

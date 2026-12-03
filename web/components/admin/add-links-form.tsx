@@ -5,7 +5,7 @@ import { useActionState } from "react";
 import { Button } from "@/components/ui/field";
 import { addLinks } from "@/lib/actions/admin-requests";
 
-import { GpuModeSelect, ReasoningSelect } from "./request-options";
+import { GpuModeSelect, ReasoningSelect, ReviewCheckbox } from "./request-options";
 
 export function AddLinksForm() {
   const [state, action, pending] = useActionState(addLinks, null);
@@ -25,6 +25,7 @@ export function AddLinksForm() {
         <ReasoningSelect />
         <GpuModeSelect />
       </div>
+      <ReviewCheckbox />
       {state ? <p className={`text-sm ${state.ok ? "text-success" : "text-danger"}`}>{state.message}</p> : null}
       <Button type="submit" pending={pending}>
         Proses link

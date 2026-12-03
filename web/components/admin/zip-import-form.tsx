@@ -6,7 +6,7 @@ import { Button, ErrorText, Field } from "@/components/ui/field";
 import { importZip, zipUploadUrl } from "@/lib/actions/admin-requests";
 import { CHAPTER_RE, guessChapter } from "@/lib/zip-names";
 
-import { GpuModeSelect, ReasoningSelect } from "./request-options";
+import { GpuModeSelect, ReasoningSelect, ReviewCheckbox } from "./request-options";
 
 const MAX_FILES = 30;
 
@@ -61,6 +61,7 @@ export function ZipImportForm({ seriesOptions }: { seriesOptions: string[] }) {
       site: String(fd.get("site") ?? "") || undefined,
       reasoning: String(fd.get("reasoning") ?? "default") as "default",
       gpu: String(fd.get("gpu") ?? "default") as "default",
+      review: fd.get("review") === "on",
     };
     setMsg(null);
     setBusy(true);
@@ -132,6 +133,7 @@ export function ZipImportForm({ seriesOptions }: { seriesOptions: string[] }) {
         <ReasoningSelect />
         <GpuModeSelect />
       </div>
+      <ReviewCheckbox />
       {msg ? (msg.ok ? <p className="text-sm text-success">{msg.text}</p> : <ErrorText>{msg.text}</ErrorText>) : null}
       <Button type="submit" pending={busy}>
         Unggah & impor {rows.length > 1 ? `${rows.filter((r) => r.state !== "terkirim").length} zip` : ""}

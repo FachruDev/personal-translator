@@ -15,6 +15,21 @@ export function ReasoningSelect({ name = "reasoning" }: { name?: string }) {
   );
 }
 
+export function ReviewCheckbox({ name = "review" }: { name?: string }) {
+  return (
+    <label className="flex items-start gap-2 text-sm">
+      <input type="checkbox" name={name} value="on" className="mt-0.5 size-4 accent-accent" />
+      <span>
+        Periksa gambar dulu sebelum scan GPU
+        <span className="block text-xs text-muted">
+          Chapter berhenti setelah gambar terambil. Buka “Periksa gambar” di halaman Status untuk menghapus halaman yang
+          salah, lalu lanjutkan.
+        </span>
+      </span>
+    </label>
+  );
+}
+
 export function GpuModeSelect({ name = "gpu" }: { name?: string }) {
   return (
     <label className="flex flex-col gap-1.5 text-sm">

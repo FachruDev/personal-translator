@@ -48,7 +48,8 @@ export async function addLinks(_: ActionState, form: FormData): Promise<ActionSt
   if (!reasoning.success) return { ok: false, message: "Mode berpikir tidak dikenal." };
   const gpu = GPU.safeParse(form.get("gpu") || undefined);
   if (!gpu.success) return { ok: false, message: "Mode GPU tidak dikenal." };
-  await enqueue({ action: "add_urls", urls: urls.data, reasoning: opt(reasoning.data), gpu: opt(gpu.data) });
+  const review = form.get("review") === "on" ? true : undefined;
+  await enqueue({ action: "add_urls", urls: urls.data, reasoning: opt(reasoning.data), gpu: opt(gpu.data), review });
   refresh();
   return { ok: true, message: `${urls.data.length} link dikirim ke worker. Pantau di halaman Status.` };
 }
@@ -70,6 +71,7 @@ const importSchema = z.object({
   site: z.string().trim().max(100).regex(/^[a-z0-9.-]*$/i).optional(),
   reasoning: REASONING,
   gpu: GPU,
+  review: z.boolean().optional(),
 });
 
 /**
@@ -90,6 +92,7 @@ export async function importZip(input: z.input<typeof importSchema>): Promise<Ac
     site: p.data.site || undefined,
     reasoning: opt(p.data.reasoning),
     gpu: opt(p.data.gpu),
+    review: p.data.review || undefined,
   });
   refresh();
   return { ok: true, message: `Zip diterima. Worker akan mengimpor ${p.data.series} chapter ${p.data.chapter}.` };
