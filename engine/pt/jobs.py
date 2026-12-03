@@ -164,12 +164,15 @@ def _prev(kind: str) -> str:
     return {"detect": "collect", "translate": "detect", "publish": "translate"}[kind]
 
 
-def requeue_expired(conn) -> int:
-    """Job 'running' yang lease-nya lewat (worker mati) dikembalikan ke antrean."""
+def requeue_expired(conn, exclude: list | None = None) -> int:
+    """Job 'running' yang lease-nya lewat dikembalikan ke antrean: worker mati, atau kegagalannya tidak sempat
+    dicatat (mis. internet putus: "status tidak tercatat"). `exclude`: job yang masih dikerjakan thread worker ini
+    (lease-nya bisa lewat saat DB tidak terjangkau, tapi pekerjaannya belum selesai)."""
     rows = conn.execute(
         """UPDATE jobs SET status = 'queued', locked_by = NULL, locked_until = NULL, batch_id = NULL,
                   error = coalesce(error, '') || ' [lease habis, diulang]'
-           WHERE status = 'running' AND locked_until < now() RETURNING id, chapter_id, kind""").fetchall()
+           WHERE status = 'running' AND locked_until < now() AND NOT (id::text = ANY(%s))
+           RETURNING id, chapter_id, kind""", ([str(i) for i in (exclude or [])],)).fetchall()
     for r in rows:
         event(conn, f"{r['kind']}: lease habis, dikembalikan ke antrean", job_id=r["id"], level="warn")
     return len(rows)

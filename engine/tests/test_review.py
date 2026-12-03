@@ -65,6 +65,29 @@ def test_stale_worker_cannot_overwrite_reclaimed_job(conn):  # noqa: F811
     assert conn.execute("SELECT status FROM jobs WHERE id = %s", (new["id"],)).fetchone()["status"] == "done"
 
 
+def test_requeue_expired_skips_jobs_still_running_here(conn):  # noqa: F811
+    """Job yang gagal saat internet putus (status tidak tercatat) kembali ke antrean saat lease habis; job yang masih
+    dikerjakan thread worker ini tidak diganggu walau lease-nya lewat."""
+    owner, c1 = _mk_chapter(conn, 35)
+    _, c2 = _mk_chapter(conn, 36)
+    for c in (c1, c2):
+        jobs.enqueue(conn, owner, c, "collect")
+    a = jobs.claim(conn, ["collect"], worker="w:1")
+    b = jobs.claim(conn, ["collect"], worker="w:1")
+    conn.execute("UPDATE jobs SET locked_until = now() - interval '1 minute' WHERE id = ANY(%s)", ([a["id"], b["id"]],))
+    assert jobs.requeue_expired(conn, exclude=[b["id"]]) == 1
+    st = {r["id"]: r["status"] for r in conn.execute("SELECT id, status FROM jobs WHERE id = ANY(%s)",
+                                                       ([a["id"], b["id"]],)).fetchall()}
+    assert st == {a["id"]: "queued", b["id"]: "running"}
+
+
+def test_glm_token_limits():
+    from pt.translate import llm
+
+    assert llm.translate_max_tokens(20) == 14000 and llm.polish_max_tokens(120) == 26400
+    assert llm.translate_max_tokens(1000) == llm.MAX_TOKENS_CAP
+
+
 def test_review_guards(conn):  # noqa: F811
     st = FakeStorage()
     owner, cid = _mk_chapter(conn, 33)

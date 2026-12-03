@@ -134,6 +134,19 @@ def _content_text(data: dict) -> str:
 MAX_TOKENS_CAP = 64_000
 
 
+# Batas awal max_tokens. Lewat Neon, GLM 5.3 Flash berpikir dulu dan token berpikir ikut memakai jatah ini.
+# Data 3 Des 2026: dengan batas lama (2000+250/area; koreksi 6000+60/balon) 9% permintaan terjemah dan 45% koreksi
+# terpotong lalu diulang; sebagian besar cukup dengan batas 2x. Yang ditagih hanya token yang terpakai, sedangkan
+# percobaan yang terpotong tetap ditagih penuh tanpa hasil -> batas awal 2x lebih hemat waktu dan biaya.
+# Batas tetap digandakan bila masih terpotong (_grow_if_truncated), maksimal MAX_TOKENS_CAP.
+def translate_max_tokens(n_regions: int) -> int:
+    return min(MAX_TOKENS_CAP, 4000 + 500 * n_regions)
+
+
+def polish_max_tokens(n_items: int) -> int:
+    return min(MAX_TOKENS_CAP, 12000 + 120 * n_items)
+
+
 def _grow_if_truncated(data: dict, body: dict, log, what: str) -> bool:
     """Lewat Neon, GLM 5.3 Flash berpikir (reasoning) secara default dan token berpikir ikut memakai max_tokens.
     Bila jawaban terpotong (finish_reason=length) tanpa isi, gandakan batasnya untuk percobaan berikutnya.
@@ -191,7 +204,7 @@ def call_glm(regions: list[dict], images: dict, glossary: dict, context: list[st
         "model": model or cfg["glm_model"],
         "messages": [{"role": "system", "content": SYSTEM}, {"role": "user", "content": content}],
         "temperature": 0.2,
-        "max_tokens": 2000 + 250 * len(regions),  # model "reasoning" ikut memakai jatah token
+        "max_tokens": translate_max_tokens(len(regions)),  # model "reasoning" ikut memakai jatah token
     }
     if provider == "openrouter":
         body["reasoning"] = {"exclude": True}
@@ -259,7 +272,7 @@ def polish(items: list[dict], glossary: dict, usage: Usage, log=print, provider=
     for start in range(0, len(items), 120):
         chunk = items[start:start + 120]
         user = (style_text(glossary) + "\nBalon:\n" + json.dumps(chunk, ensure_ascii=False))
-        body = {"model": model or cfg["glm_model"], "temperature": 0.1, "max_tokens": 6000 + 60 * len(chunk),
+        body = {"model": model or cfg["glm_model"], "temperature": 0.1, "max_tokens": polish_max_tokens(len(chunk)),
                 "messages": [{"role": "system", "content": POLISH_SYSTEM}, {"role": "user", "content": user}]}
         if provider == "openrouter":
             body["reasoning"] = {"exclude": True}

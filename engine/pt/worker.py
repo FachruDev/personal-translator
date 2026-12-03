@@ -39,6 +39,7 @@ def limits() -> dict[str, int]:
     return out
 REMOTE_WAKE_EVERY = 30  # detik: cek penanda bangun dari web (HEAD storage, tidak membangunkan Postgres)
 BEAT_EVERY = 60         # detik: perbarui worker_heartbeat (hanya saat loop utama memang menyentuh DB)
+REQUEUE_EVERY = 60      # detik: cek job dengan lease habis (lihat _requeue_tick)
 
 
 def remote_wake_key(owner_id: str) -> str:
@@ -203,6 +204,7 @@ class Worker:
         self.running: dict[str, list[tuple[dict, Future]]] = {k: [] for k in self.limits}
         self._last_batch_poll = 0.0
         self._last_beat = 0.0
+        self._last_requeue = time.time()  # saat mulai sudah dilakukan di run()
         self._remote_key: str | None = None
         self._remote_seen = None
         self._stop = threading.Event()
@@ -222,6 +224,17 @@ class Worker:
     def _reap(self) -> None:
         for kind, items in self.running.items():
             self.running[kind] = [(j, f) for j, f in items if not f.done()]
+
+    def _requeue_tick(self) -> None:
+        """Tiap menit: kembalikan job yang lease-nya habis (kecuali yang masih dikerjakan thread worker ini).
+        Sebelumnya hanya saat worker mulai, sehingga job yang gagal saat internet putus menggantung sampai restart."""
+        if time.time() - self._last_requeue < REQUEUE_EVERY:
+            return
+        self._last_requeue = time.time()
+        mine = [j["id"] for items in self.running.values() for j, _ in items]
+        n = jobs.requeue_expired(self.conn, exclude=mine)
+        if n:
+            self.log(f"{n} job dengan lease habis diantrekan ulang")
 
     def _dispatch(self) -> None:
         for kind, limit in self.limits.items():
@@ -352,6 +365,7 @@ class Worker:
                     return 0
                 try:
                     self._reap()
+                    self._requeue_tick()
                     self._dispatch()
                     batch_running = self._batch_tick()
                     busy = self._busy(batch_running)
