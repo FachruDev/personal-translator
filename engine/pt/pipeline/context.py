@@ -108,12 +108,17 @@ def page_name(idx: int) -> str:
 
 
 def local_image(st: Storage, ctx: ChapterCtx, page: dict, kind: str) -> Path:
-    """Path lokal gambar (raw/clean) halaman; diunduh dari storage bila belum ada di cache."""
+    """Path lokal gambar (raw/clean) halaman; diunduh dari storage bila belum ada di cache.
+
+    Raw di cache yang ukurannya tidak sama dengan pages.bytes dianggap basi (mis. chapter di-collect ulang dengan
+    nama berkas yang sama) dan diunduh ulang.
+    """
     key = page[f"{kind}_key"]
     if not key:
         raise FileNotFoundError(f"{ctx.label} hal. {page['idx']}: {kind}_key kosong")
     p = ctx.work_dir / kind / Path(key).name
-    if not p.exists():
+    stale = kind == "raw" and page.get("bytes") and p.exists() and p.stat().st_size != page["bytes"]
+    if stale or not p.exists():
         p.parent.mkdir(parents=True, exist_ok=True)
         tmp = p.with_suffix(p.suffix + ".part")
         tmp.write_bytes(st.get_bytes(key))

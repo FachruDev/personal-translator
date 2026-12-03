@@ -10,7 +10,7 @@ from ..collect.adapters import adapter_for
 from ..jobs import PermanentError, event
 from ..storage import Storage
 from . import stitch
-from .context import ChapterCtx
+from .context import ChapterCtx, clear_work_dir
 
 
 def save_pages(conn, st: Storage, ctx: ChapterCtx, pages: list[tuple[int, bytes, str]], workers: int = 8) -> int:
@@ -28,6 +28,8 @@ def save_pages(conn, st: Storage, ctx: ChapterCtx, pages: list[tuple[int, bytes,
 
     with ThreadPoolExecutor(workers) as ex:
         rows = list(ex.map(up, pages))
+    # raw diganti dengan nama berkas yang sama -> cache lokal chapter (raw/clean) sudah basi
+    clear_work_dir(ctx)
     # objek halaman lama di luar jumlah baru (mis. setelah jahit ulang) dihapus agar tidak jadi sampah
     for kind in ("raw", "clean", "out"):
         prefix = ctx.key(kind, 1).rsplit("/", 1)[0] + "/"

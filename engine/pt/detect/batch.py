@@ -149,6 +149,8 @@ def finish_chapter(conn, st: Storage, job: dict, res: dict) -> None:
         with conn.cursor() as cur:
             cur.executemany("UPDATE pages SET clean_key = %s WHERE id = %s",
                             [(ctx.key("clean", p["idx"]), p["id"]) for p in ctx.pages])
+    # kernel baru menimpa clean/ dengan nama yang sama -> cache lokal chapter sudah basi
+    context.clear_work_dir(ctx)
     jobs.complete(conn, job)
     jobs.event(conn, f"detect: {res.get('pages')} halaman dalam {res.get('seconds')} dtk", job_id=job["id"],
                batch_id=job["batch_id"])
