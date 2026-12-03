@@ -9,6 +9,7 @@ Jalankan: <venv>\\Scripts\\python.exe -m pt.mcp_server
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import sys
 
@@ -86,10 +87,11 @@ def retry(chapter: str, from_stage: str = "collect", reasoning: str | None = Non
 
 
 @mcp.tool()
-def verify_site(url: str) -> dict:
+async def verify_site(url: str) -> dict:
     """Situs meminta verifikasi anti-bot (status needs_verification): membuka jendela browser di PC; PEMILIK yang
     mengklik verifikasinya (maks 5 menit). Setelah lolos, chapter dari situs itu diulang otomatis."""
-    res = _safe(actions.verify_site, url)
+    # Playwright sync memakai event loop sendiri -> jalankan di thread terpisah, bukan di loop server MCP
+    res = await asyncio.to_thread(_safe, actions.verify_site, url)
     if res.get("ok"):
         res["worker"] = _ensure_worker()
     return res

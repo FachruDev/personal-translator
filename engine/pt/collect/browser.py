@@ -166,6 +166,22 @@ async def _download(ctx, page, src: str, referer: str, retries: int = 3) -> tupl
     raise RuntimeError(f"Gagal mengunduh {src}: {last_err}")
 
 
+async def _download_checked(ctx, page, src: str, referer: str, shown, idx: int, log, tries: int = 3):
+    """Unduh lalu pastikan gambar utuh (dekode penuh + ukuran sama dengan yang tampil). Rusak -> unduh ulang."""
+    from .integrity import check_image
+
+    bad = None
+    for attempt in range(tries):
+        data, ctype = await _download(ctx, page, src, referer=referer)
+        bad = await asyncio.to_thread(check_image, data, shown)
+        if not bad:
+            return data, ctype
+        log(f"gambar {idx} rusak ({bad}), unduh ulang {attempt + 1}/{tries - 1}" if attempt < tries - 1 else
+            f"gambar {idx} masih rusak: {bad}")
+        await asyncio.sleep(2 * (attempt + 1))
+    raise RuntimeError(f"Gambar {idx} rusak setelah {tries}x unduh ({bad}): {src}")
+
+
 def _launch_options() -> dict:
     extra = {}
     if config.env("BROWSER_EXECUTABLE"):
@@ -213,10 +229,14 @@ async def collect_async(url: str, adapter: BaseAdapter | None = None, show_brows
             urls = adapter.select_images(images)
             if not urls:
                 raise RuntimeError("Tidak ada gambar halaman komik yang terdeteksi. Situs mungkin perlu adapter khusus.")
+            gap = adapter.check_sequence(urls)
+            if gap:
+                raise RuntimeError(f"Daftar gambar chapter tidak lengkap: {gap}")
+            shown = {i["src"]: (i.get("w") or 0, i.get("h") or 0) for i in images}
             log(f"{len(urls)} gambar terdeteksi, mengunduh...")
             result = CollectResult(url=url, adapter=adapter.name, series_title=title)
             for i, src in enumerate(urls, start=1):
-                data, ctype = await _download(ctx, page, src, referer=url)
+                data, ctype = await _download_checked(ctx, page, src, url, shown.get(src), i, log)
                 result.pages.append(Page(index=i, data=data, content_type=ctype, src=src))
         finally:
             await ctx.close()

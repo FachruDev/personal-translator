@@ -27,14 +27,25 @@ def slugify(text: str) -> str:
     return text or "untitled"
 
 
+def _slug_before_chapter(segment: str) -> str | None:
+    """"<judul>-chapter-16-eng-li" -> "<judul>" (mis. mgeko.cc). Awalan angka/hash pendek bukan judul."""
+    m = re.match(r"(.+?)[-_]chapter[-_]?\d", segment, re.I)
+    if m and re.search(r"[a-z]{3}", m.group(1), re.I) and "-" in m.group(1):
+        return m.group(1)
+    return None
+
+
 def source_slug(url: str) -> str | None:
     """Segmen seri apa adanya dari URL (mis. "5zy1m-the-secret-..."), untuk tabel series_sources."""
     parts = [p for p in urlparse(url).path.split("/") if p]
     if len(parts) >= 2 and parts[0] in SERIES_PATH_PREFIXES:
         return parts[1]
     for i, p in enumerate(parts):
-        if "chapter" in p.lower() and i > 0:
-            return parts[i - 1]
+        if "chapter" in p.lower():
+            if slug := _slug_before_chapter(p):
+                return slug
+            if i > 0:
+                return parts[i - 1]
     return None
 
 
@@ -52,11 +63,13 @@ def parse_chapter_url(url: str) -> ChapterRef:
         series = parts[1]
         series = re.sub(r"^[a-z0-9]{4,6}-(?=[a-z])", "", series)  # buang prefix hash "5zy1m-"
     elif parts:
-        # fallback: segmen sebelum segmen yang berisi "chapter"
+        # judul di segmen chapter itu sendiri (mgeko: /reader/en/<judul>-chapter-16-eng-li/),
+        # selain itu segmen sebelum segmen yang berisi "chapter"
         for i, p in enumerate(parts):
-            if "chapter" in p.lower() and i > 0:
-                series = parts[i - 1]
-                break
+            if "chapter" in p.lower():
+                series = _slug_before_chapter(p) or (parts[i - 1] if i > 0 else None)
+                if series:
+                    break
     if not series or not chapter:
         raise ValueError(
             f"Tidak bisa menebak judul/chapter dari URL: {url}. Isi parameter series dan chapter secara manual."

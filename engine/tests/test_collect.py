@@ -38,6 +38,15 @@ def test_parse_chapter_url_same_as_legacy(url):
     assert (a.series, a.chapter, a.folder_name) == (b.series, b.chapter, b.folder_name)
 
 
+def test_parse_title_inside_chapter_segment():
+    from pt.collect.urls import source_slug
+
+    u = "https://www.mgeko.cc/reader/en/the-secret-of-the-partner-next-to-you-chapter-16-eng-li/"
+    ref = parse_chapter_url(u)
+    assert (ref.series, ref.chapter) == ("the-secret-of-the-partner-next-to-you", "16")
+    assert source_slug(u) == "the-secret-of-the-partner-next-to-you"
+
+
 def test_parse_chapter_url_error():
     with pytest.raises(ValueError):
         parse_chapter_url("https://example.com/no-chapter-here")
@@ -48,6 +57,20 @@ def test_adapter_routing():
     assert isinstance(adapter_for("https://sub.comix.ws/x/y-chapter-1"), ComixAdapter)
     assert isinstance(adapter_for(URLS[1]), GenericAdapter)
     assert isinstance(adapter_for("https://notcomix.to.evil.com/a/chapter-1"), GenericAdapter)
+
+
+def test_mgeko_adapter_keeps_only_chapter_images():
+    from pt.collect.adapters import MgekoAdapter
+
+    u = "https://www.mgeko.cc/reader/en/the-secret-of-the-partner-next-to-you-chapter-17-eng-li/"
+    a = adapter_for(u)
+    assert isinstance(a, MgekoAdapter)
+    page = "https://imgsrv5.com/mg1/fastcdn/cdn_mangaraw/the-secret-of-the-partner-next-to-you/chapter-17/{}.jpg"
+    imgs = [{"src": "https://www.mgeko.cc/static/img/logo_200x200.png", "w": 410, "h": 409},
+            {"src": page.format(0), "w": 10000, "h": 1500}, {"src": page.format(1), "w": 3600, "h": 1500},
+            {"src": "https://imgsrv5.com/credits-mgeko.png", "w": 968, "h": 540},
+            {"src": "https://imgsrv5.com/media/1000032975.jpg", "w": 1080, "h": 843}]
+    assert a.select_images(imgs) == [page.format(0), page.format(1)]
 
 
 @pytest.mark.parametrize("url", URLS)

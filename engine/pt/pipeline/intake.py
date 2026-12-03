@@ -15,7 +15,7 @@ from ..collect.adapters import adapter_for
 from ..collect.urls import UnsafeUrl, assert_public_http_url, slugify, source_slug
 from ..jobs import PermanentError, enqueue, event
 from ..storage import Storage
-from . import context
+from . import context, stitch
 from .collect_stage import save_pages
 
 IMG_EXT = (".webp", ".jpg", ".jpeg", ".png", ".avif")
@@ -88,6 +88,11 @@ def add_url(conn, url: str, series: str | None = None, chapter: str | None = Non
         if old != "new":
             conn.execute("UPDATE chapters SET source_url = %s, source_site = %s WHERE id = %s",
                          (url, site, chapter_id))
+            # halaman akan diganti -> tahap lanjutan yang masih aktif untuk halaman lama dibatalkan
+            conn.execute("""UPDATE jobs SET status = 'cancelled', finished_at = now(), locked_until = NULL
+                            WHERE chapter_id = %s AND kind <> 'collect'
+                              AND status IN ('queued', 'running', 'paused', 'blocked', 'needs_verification')""",
+                         (chapter_id,))
         job = enqueue(conn, owner, chapter_id, "collect")
         if job:
             event(conn, f"ditambahkan dari {url}", job_id=job)
@@ -148,7 +153,7 @@ def add_local(conn, st: Storage, src: Path, series: str, chapter: str, title: st
         conn.execute("UPDATE chapters SET meta = meta || %s::jsonb WHERE id = %s",
                      (json.dumps({"import_source": f"lokal: {Path(src).name}"}), chapter_id))
     ctx = context.load(conn, chapter_id)
-    n = save_pages(conn, st, ctx, pages)
+    n = save_pages(conn, st, ctx, stitch.apply(pages))
     with conn.transaction():
         conn.execute("UPDATE chapters SET status = 'collected', updated_at = now() WHERE id = %s", (chapter_id,))
         job = enqueue(conn, owner, chapter_id, "detect")

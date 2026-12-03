@@ -74,8 +74,10 @@ def test_import_zip_request_through_worker(conn, tmp_path, monkeypatch):
 
     from pt import db, worker
     from pt.detect.batch import BatchPolicy
+    from pt.pipeline import stitch
     from tests.fakes import FakeBackend, FakeStorage
 
+    monkeypatch.setattr(stitch, "enabled", lambda: False)  # FakeBackend mengembalikan halaman ch-16 lama apa adanya
     monkeypatch.setenv("PT_WORK_DIR", str(tmp_path / "work"))
     monkeypatch.setenv("NEON_AI_GATEWAY_BASE_URL", "https://gateway.invalid")
     monkeypatch.setenv("NEON_AI_GATEWAY_TOKEN", "test-token-not-real")

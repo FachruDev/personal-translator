@@ -204,8 +204,11 @@ def test_full_pipeline_through_worker(conn, tmp_path, monkeypatch):
 
     from pt import jobs, worker
     from pt.detect.batch import BatchPolicy
-    from pt.pipeline import intake
+    from pt.pipeline import intake, stitch
     from tests.fakes import FakeBackend, FakeStorage
+
+    # dibandingkan per piksel dengan halaman id/ lama -> halaman harus tetap seperti aslinya (tanpa jahit ulang)
+    monkeypatch.setattr(stitch, "enabled", lambda: False)
 
     monkeypatch.setenv("PT_WORK_DIR", str(tmp_path / "work"))
     monkeypatch.setenv("NEON_AI_GATEWAY_BASE_URL", "https://gateway.invalid")

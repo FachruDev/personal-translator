@@ -8,6 +8,7 @@ baru dan mendaftarkannya di ADAPTERS.
 
 from __future__ import annotations
 
+import re
 from urllib.parse import urlparse
 
 from .urls import ChapterRef, parse_chapter_url
@@ -53,6 +54,10 @@ class BaseAdapter:
             out.append(src)
         return out
 
+    def check_sequence(self, urls: list[str]) -> str | None:
+        """Situs yang menomori gambar berurutan: alasan bila ada nomor yang hilang (gambar tidak termuat)."""
+        return None
+
 
 class ComixAdapter(BaseAdapter):
     """comix.to: gambar halaman di host berganti-ganti (*.site/hi/...), reader men-scroll kontainer dalam."""
@@ -62,6 +67,25 @@ class ComixAdapter(BaseAdapter):
     img_must_contain = "/hi/"
 
 
+class MgekoAdapter(BaseAdapter):
+    """mgeko.cc: halaman di imgsrv5.com/mg1/fastcdn/cdn_mangaraw/<seri>/chapter-N/<i>.jpg. Logo situs, banner
+    "credits" dan gambar iklan (imgsrv5.com/media/...) ikut ber-ukuran besar, jadi harus disaring per path."""
+
+    name = "mgeko"
+    domains = ("mgeko.cc", "mgeko.com")
+    img_must_contain = "/cdn_mangaraw/"
+
+    def check_sequence(self, urls: list[str]) -> str | None:
+        nums = [m and int(m.group(1)) for m in (re.search(r"/(\d+)\.\w+(?:\?.*)?$", u) for u in urls)]
+        if None in nums:
+            return None  # pola nama berkas lain: tidak bisa diperiksa
+        expected = list(range(nums[0], nums[0] + len(nums)))
+        if nums != expected:
+            missing = sorted(set(expected) - set(nums))[:10]
+            return f"nomor gambar tidak berurutan (hilang: {missing or '-'}, urutan: {nums[:5]}...)"
+        return None
+
+
 class GenericAdapter(BaseAdapter):
     name = "generic"
 
@@ -69,7 +93,7 @@ class GenericAdapter(BaseAdapter):
         return True
 
 
-ADAPTERS: list[BaseAdapter] = [ComixAdapter()]
+ADAPTERS: list[BaseAdapter] = [ComixAdapter(), MgekoAdapter()]
 GENERIC = GenericAdapter()
 
 

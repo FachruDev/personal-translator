@@ -162,6 +162,16 @@ def poll(conn, st: Storage, backend, batch: dict, log=print) -> str:
     batch_id, owner_id = str(batch["id"]), str(batch["owner_id"])
     prefix = _prefix(owner_id, batch_id)
     pending = conn.execute("SELECT * FROM jobs WHERE batch_id = %s AND status = 'running'", (batch_id,)).fetchall()
+    if not pending and not conn.execute("SELECT 1 FROM jobs WHERE batch_id = %s AND status = 'done' LIMIT 1",
+                                        (batch_id,)).fetchone():
+        # semua job di batch ini dibatalkan (mis. chapter dikumpulkan ulang): jangan tahan antrean deteksi
+        # menunggu kernel yang hasilnya tidak dipakai lagi
+        with conn.transaction():
+            conn.execute("UPDATE gpu_batches SET status = 'cancelled', error = %s, finished_at = now() WHERE id = %s",
+                         ("semua job batch dibatalkan", batch_id))
+            jobs.event(conn, "batch GPU ditutup: semua chapter-nya dibatalkan", batch_id=batch_id, level="warn")
+        log(f"batch {batch_id[:8]}: semua job dibatalkan -> ditutup")
+        return "cancelled"
     for j in pending:
         res = _read_json(st, f"{prefix}result-{j['chapter_id']}.json")
         if res is not None:
