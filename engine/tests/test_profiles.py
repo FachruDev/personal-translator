@@ -63,6 +63,16 @@ def test_slots_are_lent_to_threads(tmp_path, monkeypatch):
     assert used == {"browser-profile-slot1", "browser-profile-slot2"}
 
 
+def test_publish_workers_limit(monkeypatch):
+    monkeypatch.setattr(config, "engine_options", lambda: {})
+    assert worker.limits()["publish"] == 4
+    monkeypatch.setattr(config, "engine_options", lambda: {"publish_workers": 6})
+    assert worker.limits()["publish"] == 6
+    monkeypatch.setattr(config, "engine_options", lambda: {"publish_workers": 50})
+    assert worker.limits()["publish"] == 4
+    assert sum(top for _, top in worker.CONFIG_LIMITS.values()) + 5 + 1 <= worker.POOL_SIZE  # cukup thread
+
+
 def test_collect_workers_limit(monkeypatch):
     monkeypatch.setattr(config, "engine_options", lambda: {})
     assert worker.limits()["collect"] == 3

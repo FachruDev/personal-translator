@@ -5,5 +5,6 @@
   "gpu_backend": "colab",
   "gpu_chapter_workers": 5,
   "translate_workers": 5,
-  "collect_workers": 3
+  "collect_workers": 3,
+  "publish_workers": 4
 }

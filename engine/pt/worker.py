@@ -21,20 +21,26 @@ from .signals import stop_file, wake, wake_file  # noqa: F401  (diekspor ulang)
 from .storage import Storage
 
 STAGES = {"collect": collect_stage.run, "translate": translate_stage.run, "publish": publish_stage.run}
-LIMITS = {"collect": 1, "translate": 5, "publish": 2, "request": 1}
-MAX_TRANSLATE_WORKERS = 10
+LIMITS = {"collect": 1, "translate": 5, "publish": 4, "request": 1}
+# kunci engine.json dan batas atas yang diterima
+CONFIG_LIMITS = {"translate": ("translate_workers", 10), "publish": ("publish_workers", 6)}
+MAX_TRANSLATE_WORKERS = CONFIG_LIMITS["translate"][1]
+POOL_SIZE = 32  # >= jumlah semua batas atas: batas bisa diubah di engine.json tanpa restart worker
 
 
 def limits() -> dict[str, int]:
-    """Job paralel per jenis. Translate: 1 worker = 1 chapter, jumlah dari engine.json "translate_workers".
-    Laju total permintaan GLM tetap dibatasi bersama di translate/llm.py (pace).
-    Collect: 1 worker = 1 chapter = 1 slot profil browser (engine.json "collect_workers", collect/profiles.py)."""
+    """Job paralel per jenis (dibaca ulang tiap putaran loop, jadi perubahan engine.json langsung berlaku).
+    Translate: 1 worker = 1 chapter ("translate_workers"); laju total GLM tetap dibatasi di translate/llm.py (pace).
+    Publish: render & unggah, terutama CPU/jaringan PC ("publish_workers", bawaan 4).
+    Collect: 1 worker = 1 chapter = 1 slot profil browser ("collect_workers", collect/profiles.py)."""
     from .collect.profiles import collect_workers
 
     out = dict(LIMITS)
-    n = config.engine_options().get("translate_workers")
-    if isinstance(n, int) and 1 <= n <= MAX_TRANSLATE_WORKERS:
-        out["translate"] = n
+    opts = config.engine_options()
+    for kind, (key, top) in CONFIG_LIMITS.items():
+        n = opts.get(key)
+        if isinstance(n, int) and 1 <= n <= top:
+            out[kind] = n
     out["collect"] = collect_workers()
     return out
 REMOTE_WAKE_EVERY = 30  # detik: cek penanda bangun dari web (HEAD storage, tidak membangunkan Postgres)
@@ -200,7 +206,7 @@ class Worker:
         self._backends: dict = {}
         self.log = log or (lambda m: print(f"{_ts()} {m}", flush=True))
         self.limits = limits()
-        self.pool = ThreadPoolExecutor(sum(self.limits.values()))
+        self.pool = ThreadPoolExecutor(POOL_SIZE)
         self.running: dict[str, list[tuple[dict, Future]]] = {k: [] for k in self.limits}
         self._last_batch_poll = 0.0
         self._last_beat = 0.0
@@ -237,6 +243,10 @@ class Worker:
             self.log(f"{n} job dengan lease habis diantrekan ulang")
 
     def _dispatch(self) -> None:
+        try:
+            self.limits = limits()  # engine.json bisa diubah saat worker berjalan
+        except Exception:  # noqa: BLE001  (berkas sedang ditulis/rusak: pakai batas terakhir)
+            pass
         for kind, limit in self.limits.items():
             while len(self.running[kind]) < limit:
                 job = jobs.claim(self.conn, [kind])
