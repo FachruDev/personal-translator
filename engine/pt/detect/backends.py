@@ -31,8 +31,8 @@ class ColabBackend:
         return None
 
     def describe(self) -> str:
-        return (f"Skrip Colab siap: {self.last_path}. Buka colab/translate.ipynb di Google Colab (runtime T4 GPU), "
-                "unggah berkas itu, lalu jalankan. URL di dalamnya berlaku 12 jam.")
+        return (f"Skrip GPU manual siap: {self.last_path}. Tempel isinya ke notebook Kaggle (GPU, Internet ON, "
+                "private) atau Google Colab (T4), lalu jalankan. URL di dalamnya berlaku 12 jam.")
 
     def status(self) -> tuple[str, str]:
         return "running", ""  # selesai ditandai oleh result.json di storage
