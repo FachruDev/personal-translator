@@ -22,6 +22,7 @@ NEXT_KIND = {"collect": "detect", "detect": "translate", "translate": "publish",
 RUNNING_STATUS = {"collect": "collecting", "detect": "detecting", "translate": "translating", "publish": "publishing"}
 DONE_STATUS = {"collect": "collected", "detect": "detected", "translate": "translated", "publish": "published"}
 ACTIVE = ("queued", "running")
+REVIEW_STATUS = "needs_review"  # chapter ditahan setelah collect sampai pemilik memeriksa gambarnya
 LEASE = timedelta(minutes=15)
 BACKOFF_S = (60, 240, 900, 900, 900)
 
@@ -71,7 +72,10 @@ def claim(conn, kinds: tuple[str, ...] | list[str], worker: str = WORKER_ID) -> 
     with conn.transaction():
         row = conn.execute(
             """UPDATE jobs SET status = 'running', attempts = attempts + 1, locked_by = %s,
-                      locked_until = now() + %s, started_at = now(), error = NULL
+                      locked_until = now() + %s, started_at = now(), error = NULL,
+                      -- progres percobaan sebelumnya dibuang; error-nya disimpan agar tetap terlihat di Status
+                      payload = (payload - 'progress') || CASE WHEN error IS NULL THEN '{}'::jsonb
+                                ELSE jsonb_build_object('last_error', left(error, 300)) END
                WHERE id = (SELECT id FROM jobs
                            WHERE status = 'queued' AND kind = ANY(%s) AND run_after <= now()
                            ORDER BY priority DESC, created_at
@@ -96,6 +100,13 @@ def complete(conn, job: dict, next_payload: dict | None = None) -> str | None:
         if job["chapter_id"]:
             set_chapter_status(conn, job["chapter_id"], DONE_STATUS[job["kind"]])
         nxt = NEXT_KIND[job["kind"]]
+        if nxt == "detect" and job["chapter_id"]:
+            from .pipeline.context import wants_review
+
+            if wants_review(conn, job["chapter_id"]):  # pemilik ingin memeriksa gambar dulu sebelum scan GPU
+                set_chapter_status(conn, job["chapter_id"], REVIEW_STATUS)
+                event(conn, "gambar terambil: menunggu diperiksa pemilik sebelum scan GPU", job_id=job["id"])
+                return None
         return enqueue(conn, job["owner_id"], job["chapter_id"], nxt, next_payload) if nxt else None
 
 

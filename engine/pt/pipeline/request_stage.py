@@ -1,7 +1,9 @@
 """Tahap `request`: permintaan pengelola dari web dijalankan lewat `pt.actions` (logika sama dengan CLI/MCP).
 
 Payload (dibuat web, divalidasi lagi di sini karena berasal dari luar proses). Ketiga aksi menerima juga
-"gpu"?: "auto|semi|default" (mode GPU tahap deteksi untuk chapter itu).
+"gpu"?: "auto|semi|default" (mode GPU tahap deteksi untuk chapter itu). add_urls & import_zip menerima
+"review"?: true (berhenti setelah gambar terambil sampai diperiksa pemilik).
+  {"action": "review",     "chapter_id": "<uuid>", "delete": [3, 17], "proceed": true}
   {"action": "add_urls",   "urls": [...], "reasoning"?: "low|medium|high|default"}
   {"action": "import_zip", "key": "<owner>/uploads/<nama>.zip", "series": "...", "chapter": "16",
                            "title"?: "...", "site"?: "toonz.to", "reasoning"?: ...}
@@ -42,13 +44,35 @@ def _gpu(p: dict):
     return g
 
 
+def _review_flag(p: dict):
+    r = p.get("review")
+    if r not in (None, True, False):
+        raise jobs.PermanentError("review harus true/false")
+    return r
+
+
+def _uuid(v) -> str:
+    try:
+        return str(uuid.UUID(str(v)))
+    except ValueError:
+        raise jobs.PermanentError("chapter_id tidak valid") from None
+
+
+def _review(p: dict) -> dict:
+    delete = p.get("delete") or []
+    if not isinstance(delete, list) or not all(isinstance(i, int) and not isinstance(i, bool) for i in delete):
+        raise jobs.PermanentError("delete harus daftar nomor halaman")
+    return actions.review("", delete, proceed=bool(p.get("proceed")), chapter_id=_uuid(p.get("chapter_id")))
+
+
 def _add_urls(p: dict, log) -> dict:
     urls = p.get("urls")
     if not isinstance(urls, list) or not urls or not all(isinstance(u, str) for u in urls):
         raise jobs.PermanentError("urls harus daftar teks")
     if len(urls) > MAX_URLS:
         raise jobs.PermanentError(f"maks {MAX_URLS} link per permintaan")
-    res = actions.add_urls([u.strip() for u in urls if u.strip()], reasoning=_reasoning(p), gpu=_gpu(p))
+    res = actions.add_urls([u.strip() for u in urls if u.strip()], reasoning=_reasoning(p), gpu=_gpu(p),
+                           review=_review_flag(p))
     ok = sum(1 for r in res if not r.get("error"))
     log(f"request add_urls: {ok}/{len(res)} link diterima")
     return {"items": res, "accepted": ok}
@@ -73,7 +97,8 @@ def _import_zip(conn, st: Storage, owner_id: str, p: dict, log) -> dict:
         path = tmp / f"{uuid.uuid4().hex}.zip"
         st.download_to(key, path)  # streaming ke disk, bukan seluruhnya di memori
         res = actions.import_local(str(path), p["series"], p["chapter"], title=p.get("title"),
-                                   site=p.get("site"), reasoning=_reasoning(p), gpu=_gpu(p), log=log)
+                                   site=p.get("site"), reasoning=_reasoning(p), gpu=_gpu(p),
+                                   review=_review_flag(p), log=log)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     st.delete(key)  # unggahan sudah menjadi halaman raw di storage
@@ -100,6 +125,8 @@ def run(conn, st: Storage, job: dict, log=print) -> dict:
         result = _import_zip(conn, st, str(job["owner_id"]), p, log)
     elif action == "retry":
         result = _retry(p)
+    elif action == "review":
+        result = _review(p)
     else:
         raise jobs.PermanentError(f"aksi tidak dikenal: {action!r}")
     conn.execute("UPDATE jobs SET payload = payload || %s::jsonb WHERE id = %s",

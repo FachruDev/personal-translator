@@ -139,11 +139,14 @@ class Stage1:
                 dets = self.detect(img)
                 return dets, self.inpaint(img, dets)
 
-    def process_chapter(self, raw_dir: Path, out_dir: Path, log=None) -> dict:
+    def process_chapter(self, raw_dir: Path, out_dir: Path, log=None, on_page=None) -> dict:
+        """on_page(selesai, total) dipanggil sebelum halaman pertama dan setelah setiap halaman (progres)."""
         log = log or self.log
         out_dir.mkdir(parents=True, exist_ok=True)
         det_all = {}
         pages = sorted(p for p in raw_dir.iterdir() if p.suffix.lower() in (".webp", ".jpg", ".jpeg", ".png"))
+        if on_page:
+            on_page(0, len(pages))
         for i, p in enumerate(pages, 1):
             img = Image.open(p).convert("RGB")
             dets, clean = self._page(img)
@@ -151,6 +154,8 @@ class Stage1:
             det_all[p.stem] = {"w": img.width, "h": img.height, "dets": dets}
             n_txt = sum(1 for d in dets if d["label"] != "bubble")
             log(f"  {i}/{len(pages)} {p.name}: {n_txt} teks, {len(dets) - n_txt} balon")
+            if on_page:
+                on_page(i, len(pages))
         return det_all
 
 

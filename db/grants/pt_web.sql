@@ -23,6 +23,6 @@ DROP POLICY IF EXISTS jobs_web_insert ON jobs;
 CREATE POLICY jobs_web_select ON jobs FOR SELECT TO pt_web USING (true);
 CREATE POLICY jobs_web_insert ON jobs FOR INSERT TO pt_web WITH CHECK (
   kind = 'request' AND status = 'queued' AND chapter_id IS NULL AND batch_id IS NULL
-  AND payload->>'action' IN ('add_urls', 'import_zip', 'retry')
+  AND payload->>'action' IN ('add_urls', 'import_zip', 'retry', 'review')
   AND owner_id IN (SELECT id FROM users WHERE email IS NOT NULL)  -- hanya atas nama pemilik konten
 );

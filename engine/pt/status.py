@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from . import config, db, jobs
+from .progress import describe
 from .storage import chapter_number_str
 
 
@@ -15,7 +16,12 @@ def chapter_rows(conn, include_published: bool, limit: int = 30) -> list[dict]:
                    (SELECT string_agg(j.kind || ':' || j.status || CASE WHEN j.run_after > now()
                         THEN ' (lagi ' || ceil(extract(epoch FROM j.run_after - now()) / 60) || ' mnt)' ELSE '' END,
                         ', ' ORDER BY j.created_at)
-                      FROM jobs j WHERE j.chapter_id = c.id AND j.status IN ('queued', 'running')) AS active
+                      FROM jobs j WHERE j.chapter_id = c.id AND j.status IN ('queued', 'running')) AS active,
+                   (SELECT jsonb_build_object('kind', j.kind, 'attempts', j.attempts, 'max', j.max_attempts,
+                                              'started', j.started_at, 'progress', j.payload->'progress',
+                                              'last_error', j.payload->>'last_error')
+                      FROM jobs j WHERE j.chapter_id = c.id AND j.status = 'running'
+                      ORDER BY j.started_at DESC LIMIT 1) AS running
             FROM chapters c JOIN series s ON s.id = c.series_id {where}
             ORDER BY c.updated_at DESC LIMIT %s""", (limit,)).fetchall()
 
@@ -69,6 +75,9 @@ def render(s: dict) -> str:
         if c["active"]:
             line += f" | job: {c['active']}"
         lines.append(line)
+        prog = describe(c.get("running"))
+        if prog:
+            lines.append(f"    > {prog}")  # ASCII: konsol Windows (cp1252) tidak bisa mencetak simbol panah
         if c["error"] and c["status"] != "published":
             lines.append(f"    ! {c['error'][:200]}")
     if s["events"]:

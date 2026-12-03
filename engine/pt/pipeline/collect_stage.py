@@ -8,6 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from ..collect import collect
 from ..collect.adapters import adapter_for
 from ..jobs import PermanentError, event
+from ..progress import Progress
 from ..storage import Storage
 from . import stitch
 from .context import ChapterCtx, clear_work_dir
@@ -54,7 +55,9 @@ def run(conn, st: Storage, ctx: ChapterCtx, job: dict, log=print) -> dict:
     if not ctx.source_url:
         raise PermanentError("chapter tidak punya source_url (impor folder/zip tidak lewat tahap collect)")
     adapter = adapter_for(ctx.source_url)
+    prog = Progress(conn, job["id"], "collect", f"Mengambil gambar dari situs ({adapter.name})")
     res = collect(ctx.source_url, adapter=adapter, show_browser=bool(job["payload"].get("show_browser")), log=log)
+    prog.set("collect_save", "Menyusun & mengunggah halaman", done=len(res.pages), unit="gambar")
     pages = stitch.apply([(p.index, p.data, p.ext) for p in res.pages])
     n = save_pages(conn, st, ctx, pages)
     title = (res.series_title or "").strip()

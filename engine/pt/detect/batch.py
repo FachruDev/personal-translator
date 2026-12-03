@@ -11,7 +11,7 @@ import json
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
-from .. import config, jobs
+from .. import config, jobs, progress
 from ..storage import Storage
 from .backends import is_manual, name_for_mode
 from .kernel_runner import build_source
@@ -19,6 +19,11 @@ from .kernel_runner import build_source
 PRESIGN_EXPIRES = 12 * 3600  # cukup untuk antre GPU + run; kernel lewat 2 jam dihentikan Kaggle
 BATCH_TIMEOUT = timedelta(hours=3)
 DEFAULT_CHAPTER_WORKERS = 5  # chapter yang diproses bersamaan di kernel (engine.json "gpu_chapter_workers")
+WAIT_SEMI = "Menunggu kode semi-manual dijalankan di notebook"
+WAIT_AUTO = "Dikirim ke Kaggle, menunggu antrean GPU"
+KERNEL_LABEL = {"queued": WAIT_AUTO, "running": "Kernel Kaggle berjalan (menyiapkan model)"}
+PHASE_LABEL = {"download": "GPU: mengunduh halaman", "scan": "GPU: scan & hapus teks",
+               "upload": "GPU: mengunggah hasil", "wait": "GPU: menunggu giliran (chapter lain sedang diproses)"}
 
 
 @dataclass
@@ -119,6 +124,7 @@ def build_manifest(conn, st: Storage, batch_id: str, owner_id: str, picked: list
                        "put_clean": st.presign_put(ctx.key("clean", p["idx"]), PRESIGN_EXPIRES)} for p in ctx.pages],
             "put_det": st.presign_put(ctx.det_key, PRESIGN_EXPIRES),
             "put_result": st.presign_put(f"{_prefix(owner_id, batch_id)}result-{ctx.id}.json", PRESIGN_EXPIRES),
+            "put_progress": st.presign_put(f"{_prefix(owner_id, batch_id)}progress-{ctx.id}.json", PRESIGN_EXPIRES),
         })
     return {"batch_id": batch_id, "chapters": chapters, "workers": chapter_workers(),
             "put_result": st.presign_put(f"{_prefix(owner_id, batch_id)}result.json", PRESIGN_EXPIRES)}
@@ -150,6 +156,9 @@ def start(conn, st: Storage, backend, picked: list[dict], log=print) -> str:
     except Exception as e:  # noqa: BLE001
         _fail_batch(conn, batch_id, e)
         raise
+    wait = WAIT_SEMI if is_manual(backend.name) else WAIT_AUTO
+    for j in picked:
+        progress.write(conn, j["id"], {"phase": "gpu_wait", "label": wait, "batch": batch_id[:8]})
     with conn.transaction():
         conn.execute("UPDATE gpu_batches SET status = 'running', kernel_version = %s, started_at = now() "
                      "WHERE id = %s", (version, batch_id))
@@ -199,6 +208,32 @@ def finish_chapter(conn, st: Storage, job: dict, res: dict) -> None:
 _LAST_STATUS: dict[str, str] = {}
 
 
+def sync_progress(conn, st: Storage, prefix: str, still: list[dict], kernel_status: str, manual: bool,
+                  batch_id: str) -> None:
+    """Salin progres per chapter yang ditulis kernel (progress-<chapter>.json) ke jobs.payload.progress.
+    Tanpa berkas progres: mode semi = kode belum dijalankan; mode auto = status kernel dari Kaggle API."""
+    for r in still:
+        try:
+            p = _read_json(st, f"{prefix}progress-{r['chapter_id']}.json")
+        except Exception:  # noqa: BLE001  (progres hanya informasi)
+            continue
+        if isinstance(p, dict):
+            # berkas ini ditulis lewat URL presigned (bukan sumber tepercaya): hanya angka & teks pendek yang disalin
+            num = lambda v: v if isinstance(v, int) and 0 <= v <= 100_000 else None  # noqa: E731
+            state = {"phase": "gpu", "label": PHASE_LABEL.get(p.get("phase"), "GPU berjalan"),
+                     "done": num(p.get("done")), "total": num(p.get("total")), "unit": "halaman",
+                     "step": str(p["device"])[:20] if p.get("device") else None}
+        elif manual:
+            continue  # tetap "menunggu kode semi-manual dijalankan" (ditulis saat batch dibuat)
+        else:
+            state = {"phase": "gpu_wait", "label": KERNEL_LABEL.get(kernel_status, f"Kaggle: {kernel_status}")}
+        try:
+            progress.write(conn, r["id"], {**{k: v for k, v in state.items() if v is not None},
+                                           "batch": batch_id[:8]})
+        except Exception:  # noqa: BLE001
+            pass
+
+
 def poll(conn, st: Storage, backend, batch: dict, log=print) -> str:
     """Periksa batch berjalan; selesaikan chapter yang hasilnya sudah ada. Mengembalikan status batch."""
     batch_id, owner_id = str(batch["id"]), str(batch["owner_id"])
@@ -218,7 +253,8 @@ def poll(conn, st: Storage, backend, batch: dict, log=print) -> str:
         res = _read_json(st, f"{prefix}result-{j['chapter_id']}.json")
         if res is not None:
             finish_chapter(conn, st, j, res)
-    still = conn.execute("SELECT id FROM jobs WHERE batch_id = %s AND status = 'running'", (batch_id,)).fetchall()
+    still = conn.execute("SELECT id, chapter_id FROM jobs WHERE batch_id = %s AND status = 'running'",
+                         (batch_id,)).fetchall()
     jobs.heartbeat(conn, [r["id"] for r in still], BATCH_TIMEOUT)
 
     summary = _read_json(st, prefix + "result.json")
@@ -226,6 +262,7 @@ def poll(conn, st: Storage, backend, batch: dict, log=print) -> str:
     if _LAST_STATUS.get(batch_id) != status:
         _LAST_STATUS[batch_id] = status
         log(f"batch {batch_id[:8]}: kernel {status} {failure}".rstrip())
+    sync_progress(conn, st, prefix, still, status, is_manual(backend.name), batch_id)
     age = datetime.now(timezone.utc) - (batch["started_at"] or batch["created_at"])
     # tepat setelah push, status bisa masih milik versi sebelumnya -> abaikan status akhir di menit pertama
     ended = status in ("complete", "error", "cancelled", "cancel_acknowledged") and age > timedelta(seconds=90)

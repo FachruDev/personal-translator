@@ -42,15 +42,16 @@ def _ensure_worker() -> dict:
 
 @mcp.tool()
 def add_chapters(urls: list[str], series: str | None = None, chapter: str | None = None, force: bool = False,
-                 reasoning: str | None = None, gpu_mode: str | None = None) -> dict:
+                 reasoning: str | None = None, gpu_mode: str | None = None, review: bool = False) -> dict:
     """Tambahkan satu atau banyak URL chapter komik (boleh dari situs berbeda). Semuanya diproses otomatis:
     ambil gambar -> deteksi & hapus teks (GPU Kaggle, satu batch) -> terjemah GLM -> koreksi -> terbit.
     series/chapter: isi manual hanya bila URL tidak bisa ditebak (satu URL saja). force=True: ulangi chapter yang
     sudah terbit. reasoning: mode berpikir GLM untuk chapter ini ("default", "medium", "low"); kosong = bawaan.
     gpu_mode: "auto" (Kaggle API, bisa antre lama) | "semi" (pemilik menempel kode sementara di notebook; kodenya
-    muncul di tool `status`) | kosong = bawaan engine.json. Pantau dengan tool `status`."""
+    muncul di tool `status`) | kosong = bawaan engine.json. review=True: berhenti setelah gambar terambil sampai
+    diperiksa (lihat review_chapter). Pantau dengan tool `status`."""
     res = _safe(lambda: {"ok": True, "chapters": actions.add_urls(urls, series, chapter, force, reasoning,
-                                                                  gpu=gpu_mode)})
+                                                                  gpu=gpu_mode, review=review or None)})
     if res.get("ok"):
         res["worker"] = _ensure_worker()
     return res
@@ -58,13 +59,24 @@ def add_chapters(urls: list[str], series: str | None = None, chapter: str | None
 
 @mcp.tool()
 def import_chapter(path: str, series: str, chapter: str, title: str | None = None, site: str | None = None,
-                   reasoning: str | None = None, gpu_mode: str | None = None) -> dict:
+                   reasoning: str | None = None, gpu_mode: str | None = None, review: bool = False) -> dict:
     """Impor chapter dari folder atau .zip gambar di PC (untuk situs yang tidak bisa diambil otomatis), lalu
     lanjut otomatis ke deteksi, terjemah, dan terbit. Gambar diurutkan menurut nama (Page_2 sebelum Page_10);
-    gambar kecil (thumbnail/ikon) dilewati. gpu_mode: "auto" | "semi" | kosong (lihat add_chapters)."""
+    gambar kecil (thumbnail/ikon) dilewati. gpu_mode: "auto" | "semi" | kosong (lihat add_chapters).
+    review=True: berhenti dulu sampai diperiksa (lihat review_chapter)."""
     res = _safe(actions.import_local, path, series, chapter, title=title, site=site, reasoning=reasoning,
-                gpu=gpu_mode, log=_log)
+                gpu=gpu_mode, review=review or None, log=_log)
     if res.get("chapter_id"):
+        res["worker"] = _ensure_worker()
+    return res
+
+
+@mcp.tool()
+def review_chapter(chapter: str, delete: list[int] | None = None, proceed: bool = True) -> dict:
+    """Chapter "<seri>/<nomor>" yang menunggu diperiksa (status needs_review, dari opsi review=True): hapus
+    halaman bernomor `delete` (nomor halaman; sisanya diberi nomor ulang), lalu bila proceed lanjut ke scan GPU."""
+    res = _safe(actions.review, chapter, delete or [], proceed=proceed)
+    if res.get("queued"):
         res["worker"] = _ensure_worker()
     return res
 

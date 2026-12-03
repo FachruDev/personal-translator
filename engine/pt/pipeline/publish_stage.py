@@ -9,6 +9,7 @@ from __future__ import annotations
 from PIL import Image
 
 from ..jobs import event
+from ..progress import Progress
 from ..storage import Storage
 from ..translate.regions import DEFAULT_TRANSLATE
 from ..translate.render import encode_webp, render_page
@@ -35,9 +36,11 @@ def run(conn, st: Storage, ctx: ChapterCtx, job: dict, log=print) -> dict:
     regions = chapter_regions(ctx, det)
     results = results_from_db(conn, ctx, regions)
     cats = set(ctx.glossary.get("translate") or DEFAULT_TRANSLATE)
+    prog = Progress(conn, job["id"], "publish", "Mengunduh gambar untuk render")
     prefetch(st, ctx)
     done = 0
     for p in ctx.pages:
+        prog.set("render", "Render & unggah halaman", done=done, total=len(ctx.pages), unit="halaman")
         name = page_name(p["idx"])
         raw = Image.open(local_image(st, ctx, p, "raw"))
         clean = Image.open(local_image(st, ctx, p, "clean")).convert("RGB") if p["clean_key"] else raw.convert("RGB")

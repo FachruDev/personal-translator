@@ -165,9 +165,14 @@ def body_extra(reasoning: str | None) -> dict:
     return {"reasoning_effort": reasoning}
 
 
+def _noop(_reason: str) -> None:
+    pass
+
+
 def call_glm(regions: list[dict], images: dict, glossary: dict, context: list[str], usage: Usage, log=print,
              provider: str | None = None, model: str | None = None, sleep=time.sleep,
-             reasoning: str | None = None) -> list[dict]:
+             reasoning: str | None = None, on_retry=_noop) -> list[dict]:
+    """on_retry(alasan) dipanggil setiap kali permintaan diulang (untuk progres di halaman Status)."""
     import requests
 
     content = []
@@ -205,17 +210,20 @@ def call_glm(regions: list[dict], images: dict, glossary: dict, context: list[st
                 raise QuotaExhausted(f"Kuota harian {provider} habis. Lanjut setelah pergantian hari (UTC).")
             wait = 20 * (attempt + 1)
             log(f"    batas per menit, tunggu {wait} dtk")
+            on_retry(f"batas per menit penyedia, tunggu {wait} dtk")
             sleep(wait)
             continue
         if resp.status_code >= 400:
             last = config.redact(f"HTTP {resp.status_code}: {resp.text[:300]}")
             if resp.status_code in (400, 401, 402, 403, 404):
                 raise Blocked(last)
+            on_retry(f"server GLM error HTTP {resp.status_code}")
             sleep(5 * (attempt + 1))
             continue
         data = resp.json()
         if data.get("error"):
             last = config.redact(str(data["error"])[:300])
+            on_retry("server GLM mengembalikan error")
             sleep(5 * (attempt + 1))
             continue
         usage.add(data, "translate")
@@ -229,14 +237,17 @@ def call_glm(regions: list[dict], images: dict, glossary: dict, context: list[st
             last = f"jawaban kurang {len(missing)} ID: {missing[:5]}"
         else:
             last = f"bukan JSON: {text[:200]}"
-        _grow_if_truncated(data, body, log, "terjemah")
+        if _grow_if_truncated(data, body, log, "terjemah"):
+            on_retry(f"jawaban terpotong (reasoning terlalu panjang), batas token -> {body['max_tokens']}")
+        else:
+            on_retry("jawaban tidak lengkap" if isinstance(arr, list) else "jawaban bukan JSON")
         log(f"    ulang ({last[:120]})")
         sleep(3)
     raise RuntimeError(f"GLM gagal: {last}")
 
 
 def polish(items: list[dict], glossary: dict, usage: Usage, log=print, provider=None, model=None,
-           sleep=time.sleep, reasoning: str | None = None) -> tuple[dict, set[str]]:
+           sleep=time.sleep, reasoning: str | None = None, on_retry=_noop) -> tuple[dict, set[str]]:
     """Koreksi akhir satu chapter (teks saja). items: [{id, cat, en, tr}].
     Hasil: ({id: {tr, cat}} yang berubah, {id yang chunk-nya gagal dikoreksi})."""
     import requests
@@ -260,6 +271,7 @@ def polish(items: list[dict], glossary: dict, usage: Usage, log=print, provider=
             resp = requests.post(endpoint(provider), headers=headers, json=body, timeout=300)
             if resp.status_code >= 400:
                 log(config.redact(f"    koreksi: HTTP {resp.status_code} {resp.text[:150]}"))
+                on_retry(f"koreksi: server GLM error HTTP {resp.status_code}")
                 sleep(5 * (attempt + 1))
                 continue
             data = resp.json()
@@ -273,7 +285,10 @@ def polish(items: list[dict], glossary: dict, usage: Usage, log=print, provider=
                         changes[o["id"]] = {k: str(o[k]) for k in ("tr", "cat") if o.get(k)}
                 ok = True
                 break
-            _grow_if_truncated(data, body, log, "koreksi")
+            if _grow_if_truncated(data, body, log, "koreksi"):
+                on_retry(f"koreksi: jawaban terpotong (reasoning terlalu panjang), batas token -> {body['max_tokens']}")
+            else:
+                on_retry("koreksi: jawaban tidak terbaca")
             log(f"    koreksi: jawaban tidak terbaca, ulang ({text[:80]})")
             sleep(3)
         if not ok:

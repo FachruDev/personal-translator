@@ -19,16 +19,19 @@ def _err(e: BaseException) -> str:
     return config.redact(f"{type(e).__name__}: {e}")
 
 
-def _apply_options(conn, chapter_id, reasoning: str | None = None, gpu: str | None = None) -> None:
+def _apply_options(conn, chapter_id, reasoning: str | None = None, gpu: str | None = None,
+                   review: bool | None = None) -> None:
     """Opsi per chapter dari permintaan. None = tidak diubah; "default" = kembali ke bawaan engine.json."""
     if reasoning:
         set_option(conn, chapter_id, "reasoning", reasoning)
     if gpu:
         set_option(conn, chapter_id, "gpu", gpu)
+    if review is not None:
+        set_option(conn, chapter_id, "review", "on" if review else None)
 
 
 def add_urls(urls: list[str], series: str | None = None, chapter: str | None = None, force: bool = False,
-             reasoning: str | None = None, gpu: str | None = None) -> list[dict]:
+             reasoning: str | None = None, gpu: str | None = None, review: bool | None = None) -> list[dict]:
     if (series or chapter) and len(urls) > 1:
         raise ValueError("series/chapter hanya boleh untuk satu URL")
     out = []
@@ -38,7 +41,7 @@ def add_urls(urls: list[str], series: str | None = None, chapter: str | None = N
             try:
                 r = intake.add_url(conn, u, series, chapter, force=force)
                 if r.get("chapter_id"):
-                    _apply_options(conn, r["chapter_id"], reasoning, gpu)
+                    _apply_options(conn, r["chapter_id"], reasoning, gpu, review)
                 out.append(r)
             except Exception as e:  # noqa: BLE001  (satu URL salah tidak menghentikan yang lain)
                 out.append({"url": u, "error": _err(e)})
@@ -49,7 +52,8 @@ def add_urls(urls: list[str], series: str | None = None, chapter: str | None = N
 
 
 def import_local(path: str, series: str, chapter: str, title: str | None = None, site: str | None = None,
-                 reasoning: str | None = None, gpu: str | None = None, log=print) -> dict:
+                 reasoning: str | None = None, gpu: str | None = None, review: bool | None = None,
+                 log=print) -> dict:
     from .storage import Storage
 
     p = Path(path).expanduser()
@@ -57,8 +61,9 @@ def import_local(path: str, series: str, chapter: str, title: str | None = None,
         raise FileNotFoundError(f"tidak ada: {p}")
     conn = db.connect()
     try:
-        r = intake.add_local(conn, Storage.from_settings(), p, series, chapter, title=title, site=site, log=log)
-        _apply_options(conn, r["chapter_id"], reasoning, gpu)
+        r = intake.add_local(conn, Storage.from_settings(), p, series, chapter, title=title, site=site, log=log,
+                             review=bool(review))
+        _apply_options(conn, r["chapter_id"], reasoning, gpu, review)
     finally:
         conn.close()
     wake()
@@ -83,6 +88,24 @@ def retry(chapter_ref: str, stage: str = "collect", reasoning: str | None = None
     wake()
     return {"chapter": chapter_ref, "from": stage, "queued": bool(job), "translations_cleared": cleared,
             "reasoning": reasoning or "(tidak diubah)"}
+
+
+def review(chapter_ref: str, delete: list[int] | None = None, proceed: bool = True,
+           chapter_id: str | None = None) -> dict:
+    """Chapter yang menunggu diperiksa (needs_review): hapus halaman `delete` (nomor halaman), lalu bila proceed
+    lanjutkan ke scan GPU. Dipakai MCP (`<seri>/<nomor>`) dan permintaan web (`chapter_id`)."""
+    from .pipeline.review import review_pages
+    from .storage import Storage
+
+    conn = db.connect()
+    try:
+        cid = chapter_id or find_chapter(conn, chapter_ref)
+        res = review_pages(conn, Storage.from_settings(), cid, list(delete or []), proceed)
+    finally:
+        conn.close()
+    if proceed:
+        wake()
+    return res
 
 
 def verify_site(url: str) -> dict:

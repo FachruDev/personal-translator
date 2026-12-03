@@ -10,6 +10,7 @@ import psycopg
 from PIL import Image
 
 from ..jobs import event
+from ..progress import Progress
 from ..storage import Storage
 from ..translate.glm import needs_polish, polish_chapter, translate_chapter
 from ..translate.llm import PRICES, Usage, settings
@@ -97,6 +98,7 @@ def run(conn, st: Storage, ctx: ChapterCtx, job: dict, log=print) -> dict:
     # urutan: payload job > opsi chapter > config/engine.json; None = default (hasil 9/10)
     reasoning = job["payload"].get("reasoning") or ctx.option("reasoning") or cfg.get("reasoning")
     cats = set(ctx.glossary.get("translate") or DEFAULT_TRANSLATE)
+    prog = Progress(conn, job["id"], "translate", "Menyiapkan terjemahan")
 
     det = load_det(st, ctx)
     regions = chapter_regions(ctx, det)
@@ -121,14 +123,20 @@ def run(conn, st: Storage, ctx: ChapterCtx, job: dict, log=print) -> dict:
                       v["cat"] in cats, model, r["page_id"], r["key"]) for r, v in items])
             recorded = record_usage(conn, ctx, job, usage, provider, model, recorded)
 
+    def on_progress(i: int, n: int, done: int, total: int) -> None:
+        prog.set("translate", "Menerjemahkan (GLM)", force=True, done=done, total=total, unit="area teks",
+                 step=f"permintaan {i}/{n}" if n else "semua sudah ada di cache")
+
     load_image = lambda p: Image.open(local_image(st, ctx, by_name[p], "raw")).convert("RGB")  # noqa: E731
     n_req = translate_chapter(pages, regions, load_image, ctx.glossary, cache, usage, log=log,
-                              provider=provider, model=model, on_batch=save, reasoning=reasoning)
+                              provider=provider, model=model, on_batch=save, reasoning=reasoning,
+                              on_progress=on_progress, on_retry=prog.retry)
     polished = 0
     if cfg.get("polish", True) and needs_polish(pages, cache):
+        prog.set("polish", "Koreksi akhir seluruh chapter (GLM)")
         try:
             touched = polish_chapter(pages, regions, ctx.glossary, cache, usage, log=log,
-                                     provider=provider, model=model, reasoning=reasoning)
+                                     provider=provider, model=model, reasoning=reasoning, on_retry=prog.retry)
             save([(by_id[i], cache[i]) for i in touched])
             polished = sum(1 for i in touched if cache[i].get("tr_before_polish") is not None)
         except psycopg.Error:

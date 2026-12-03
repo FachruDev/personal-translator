@@ -13,7 +13,7 @@ from urllib.parse import urlparse
 from .. import db
 from ..collect.adapters import adapter_for
 from ..collect.urls import UnsafeUrl, assert_public_http_url, slugify, source_slug
-from ..jobs import PermanentError, enqueue, event
+from ..jobs import REVIEW_STATUS, PermanentError, enqueue, event
 from ..storage import Storage
 from . import context, stitch
 from .collect_stage import save_pages
@@ -131,8 +131,9 @@ def _read_images(src: Path) -> list[tuple[str, bytes]]:
 
 
 def add_local(conn, st: Storage, src: Path, series: str, chapter: str, title: str | None = None,
-              site: str | None = None, log=print) -> dict:
-    """Impor gambar chapter dari folder/zip (situs yang tidak bisa diambil otomatis), langsung antre detect."""
+              site: str | None = None, log=print, review: bool = False) -> dict:
+    """Impor gambar chapter dari folder/zip (situs yang tidak bisa diambil otomatis), langsung antre detect.
+    review=True: berhenti di status needs_review sampai pemilik memeriksa gambarnya."""
     from PIL import Image
 
     owner = db.owner_id(conn)
@@ -155,10 +156,11 @@ def add_local(conn, st: Storage, src: Path, series: str, chapter: str, title: st
     ctx = context.load(conn, chapter_id)
     n = save_pages(conn, st, ctx, stitch.apply(pages))
     with conn.transaction():
-        conn.execute("UPDATE chapters SET status = 'collected', updated_at = now() WHERE id = %s", (chapter_id,))
-        job = enqueue(conn, owner, chapter_id, "detect")
-        event(conn, f"diimpor dari {Path(src).name}: {n} halaman, {len(skipped)} gambar kecil dilewati",
-              job_id=job)
+        conn.execute("UPDATE chapters SET status = %s, updated_at = now() WHERE id = %s",
+                     (REVIEW_STATUS if review else "collected", chapter_id))
+        job = None if review else enqueue(conn, owner, chapter_id, "detect")
+        event(conn, f"diimpor dari {Path(src).name}: {n} halaman, {len(skipped)} gambar kecil dilewati"
+                    + ("; menunggu diperiksa pemilik" if review else ""), job_id=job)
     log(f"{slug}/{number}: {n} halaman diimpor ({len(skipped)} gambar kecil dilewati)")
     return {"chapter_id": chapter_id, "series": slug, "chapter": str(number), "pages": n, "skipped": skipped,
             "queued": bool(job), "previous_status": old}

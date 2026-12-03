@@ -37,7 +37,7 @@ class Stage1:
     def __init__(self, device=None, log=print):
         self.device = device or "cpu"
 
-    def process_chapter(self, raw_dir, out_dir, log=None):
+    def process_chapter(self, raw_dir, out_dir, log=None, on_page=None):
         cls = type(self)
         with cls.lock:
             cls.active += 1
@@ -45,10 +45,13 @@ class Stage1:
         try:
             out_dir.mkdir(parents=True, exist_ok=True)
             det = {}
-            for p in sorted(raw_dir.iterdir()):
+            files = sorted(raw_dir.iterdir())
+            for i, p in enumerate(files, 1):
                 im = Image.open(p)
                 im.save(out_dir / (p.stem + ".webp"), "WEBP")
                 det[p.stem] = {"w": im.width, "h": im.height, "dets": []}
+                if on_page:
+                    on_page(i, len(files))
             _t.sleep(0.3)  # seolah GPU bekerja
             return det
         finally:
@@ -102,7 +105,7 @@ def test_kernel_runs_chapters_in_parallel(store, tmp_path, monkeypatch):
             pages.append({"idx": i, "name": f"{i:03d}.png", "get": f"{base}/raw/{cid}/{i:03d}.png",
                           "put_clean": f"{base}/clean/{cid}/{i:03d}.webp"})
         chapters.append({"chapter_id": cid, "pages": pages, "put_det": f"{base}/det/{cid}",
-                         "put_result": f"{base}/result/{cid}"})
+                         "put_result": f"{base}/result/{cid}", "put_progress": f"{base}/progress/{cid}"})
     _Store.objects["/manifest"] = json.dumps({"batch_id": "b1", "chapters": chapters, "workers": 3,
                                               "put_result": f"{base}/result"}).encode()
 
@@ -123,6 +126,8 @@ def test_kernel_runs_chapters_in_parallel(store, tmp_path, monkeypatch):
         assert res["ok"] and res["pages"] == 2
         assert f"/clean/{ch['chapter_id']}/001.webp" in _Store.objects
         assert json.loads(_Store.objects[f"/det/{ch['chapter_id']}"])["001"]["w"] == 40
+        prog = json.loads(_Store.objects[f"/progress/{ch['chapter_id']}"])  # progres terakhir: unggah hasil
+        assert prog["phase"] == "upload" and prog["done"] == prog["total"] == 2
     summary = json.loads(_Store.objects["/result"])
     assert summary["workers"] == 3 and len(summary["chapters"]) == 4
 

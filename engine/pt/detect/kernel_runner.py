@@ -43,24 +43,45 @@ def _put(u, data, ctype):
         return r.status
 
 
+class _Progress:
+    """Progres chapter untuk halaman Status (progress-<chapter>.json). Gagal menulis tidak menghentikan kerja."""
+
+    def __init__(self, ch, device):
+        self.url, self.device, self.last = ch.get("put_progress"), device, 0.0
+
+    def __call__(self, phase, done=None, total=None, force=True):
+        if not self.url or (not force and _time.time() - self.last < 5):
+            return
+        self.last = _time.time()
+        try:
+            _put(self.url, _json.dumps({"phase": phase, "done": done, "total": total,
+                                        "device": self.device}).encode(), "application/json")
+        except Exception:
+            pass
+
+
 def _chapter(ch, st, work, n, total):
     tag = ch["chapter_id"][:8]
     res = {"chapter_id": ch["chapter_id"], "ok": False, "device": st.device}
+    prog = _Progress(ch, st.device)
     t1 = _time.time()
     try:
         raw = work / ch["chapter_id"] / "raw"
         clean = work / ch["chapter_id"] / "clean"
         raw.mkdir(parents=True, exist_ok=True)
+        prog("download", 0, len(ch["pages"]))
         with _Pool(8) as ex:
             blobs = list(ex.map(lambda p: _get(p["get"]), ch["pages"]))
         for p, b in zip(ch["pages"], blobs):
             (raw / p["name"]).write_bytes(b)
         del blobs
-        det = st.process_chapter(raw, clean, log=lambda s: print(f"[{tag}]", s, flush=True))
+        det = st.process_chapter(raw, clean, log=lambda s: print(f"[{tag}]", s, flush=True),
+                                 on_page=lambda i, t: prog("scan", i, t, force=i in (0, t)))
 
         def _up(p):
             return _put(p["put_clean"], (clean / (Path(p["name"]).stem + ".webp")).read_bytes(), "image/webp")
 
+        prog("upload", len(ch["pages"]), len(ch["pages"]))
         with _Pool(8) as ex:
             list(ex.map(_up, ch["pages"]))
         _put(ch["put_det"], _json.dumps(det).encode(), "application/json")
@@ -94,6 +115,9 @@ def _main():
                 or ("/kaggle/temp/pt" if Path("/kaggle").exists() else "/tmp/pt"))
     summary = {"batch_id": m["batch_id"], "devices": devices, "workers": workers,
                "setup_seconds": round(_time.time() - t0, 1), "chapters": []}
+    if len(chapters) > workers:  # chapter yang belum kebagian worker: tandai "menunggu giliran"
+        for ch in chapters[workers:]:
+            _Progress(ch, None)("wait", 0, len(ch["pages"]))
     with _Pool(workers) as ex:
         futs = [ex.submit(_chapter, ch, stages[i % len(stages)], work, i + 1, len(chapters))
                 for i, ch in enumerate(chapters)]

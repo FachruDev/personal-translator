@@ -76,8 +76,15 @@ def find_chapter(conn, ref: str) -> str:
 
 
 # gpu: "auto" = batch dikirim lewat Kaggle API; "semi" = pemilik menjalankan kode sementara di notebook sendiri.
+# review: "on" = setelah gambar terambil, chapter berhenti di status needs_review sampai pemilik memeriksanya.
 CHAPTER_OPTIONS = {"reasoning": (None, "default", "low", "medium", "high"),
-                   "gpu": (None, "default", "auto", "semi")}
+                   "gpu": (None, "default", "auto", "semi"),
+                   "review": (None, "default", "on")}
+
+
+def wants_review(conn, chapter_id) -> bool:
+    row = conn.execute("SELECT meta->'options'->>'review' AS r FROM chapters WHERE id = %s", (chapter_id,)).fetchone()
+    return bool(row) and row["r"] == "on"
 
 
 def set_option(conn, chapter_id, key: str, value) -> None:
