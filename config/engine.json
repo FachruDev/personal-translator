@@ -2,5 +2,7 @@
   "provider": "neon",
   "glm_model": "glm-5-3-flash",
   "reasoning": "medium",
-  "gpu_backend": "colab"
+  "gpu_backend": "colab",
+  "gpu_chapter_workers": 5,
+  "translate_workers": 5
 }

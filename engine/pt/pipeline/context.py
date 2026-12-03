@@ -75,7 +75,9 @@ def find_chapter(conn, ref: str) -> str:
     return str(row["id"])
 
 
-CHAPTER_OPTIONS = {"reasoning": (None, "default", "low", "medium", "high")}
+# gpu: "auto" = batch dikirim lewat Kaggle API; "semi" = pemilik menjalankan kode sementara di notebook sendiri.
+CHAPTER_OPTIONS = {"reasoning": (None, "default", "low", "medium", "high"),
+                   "gpu": (None, "default", "auto", "semi")}
 
 
 def set_option(conn, chapter_id, key: str, value) -> None:

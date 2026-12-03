@@ -1,9 +1,12 @@
-"""Pemilihan backend GPU untuk batch detect (config/engine.json: "gpu_backend").
+"""Pemilihan backend GPU untuk batch detect.
 
-- kaggle : otomatis lewat Kaggle API (KaggleBackend).
-- colab  : manual (cadangan). Worker menulis skrip mandiri ke <data>/colab/colab_run.py; pemilik menjalankannya
-           di Google Colab (GPU T4). Skrip mengunduh/unggah lewat URL presigned yang sama, jadi worker mendeteksi
-           hasilnya di storage dan melanjutkan seperti biasa. Colab tidak punya API resmi untuk menjalankan notebook.
+- kaggle : mode "auto". Batch dikirim lewat Kaggle API (KaggleBackend); bisa tertahan di antrean batch Kaggle.
+- colab  : mode "semi". Worker menulis skrip mandiri ke <data>/colab/colab_run.py dan mengunggahnya ke storage;
+           pemilik menjalankan satu baris kode sementara (lihat batch.manual_code) di notebook Kaggle interaktif atau
+           Google Colab. Skrip mengunduh/unggah lewat URL presigned, jadi worker mendeteksi hasilnya di storage dan
+           melanjutkan seperti biasa.
+
+Mode per chapter disimpan di chapters.meta.options.gpu ("auto" | "semi"); bawaan: config/engine.json "gpu_backend".
 """
 
 from __future__ import annotations
@@ -31,8 +34,9 @@ class ColabBackend:
         return None
 
     def describe(self) -> str:
-        return (f"Skrip GPU manual siap: {self.last_path}. Tempel isinya ke notebook Kaggle (GPU, Internet ON, "
-                "private) atau Google Colab (T4), lalu jalankan. URL di dalamnya berlaku 12 jam.")
+        return ("Batch semi-manual siap: salin kode sementara dari halaman Admin (atau tool status), tempel ke sel "
+                "notebook Kaggle (GPU T4 x2, Internet ON, private) atau Colab, lalu Run. Berlaku 12 jam. "
+                f"Salinan skrip: {self.last_path}")
 
     def status(self) -> tuple[str, str]:
         return "running", ""  # selesai ditandai oleh result.json di storage
@@ -53,3 +57,15 @@ def get_backend(name: str):
 
 def default_backend_name() -> str:
     return config.engine_options().get("gpu_backend") or "kaggle"
+
+
+MODES = {"auto": "kaggle", "semi": "colab"}
+
+
+def name_for_mode(mode: str | None) -> str:
+    """Opsi chapter "auto"/"semi" -> nama backend; kosong/"default" -> bawaan engine.json."""
+    return MODES.get(mode or "", default_backend_name())
+
+
+def is_manual(name: str) -> bool:
+    return name == "colab"

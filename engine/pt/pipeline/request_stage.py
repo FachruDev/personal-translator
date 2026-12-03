@@ -1,6 +1,7 @@
 """Tahap `request`: permintaan pengelola dari web dijalankan lewat `pt.actions` (logika sama dengan CLI/MCP).
 
-Payload (dibuat web, divalidasi lagi di sini karena berasal dari luar proses):
+Payload (dibuat web, divalidasi lagi di sini karena berasal dari luar proses). Ketiga aksi menerima juga
+"gpu"?: "auto|semi|default" (mode GPU tahap deteksi untuk chapter itu).
   {"action": "add_urls",   "urls": [...], "reasoning"?: "low|medium|high|default"}
   {"action": "import_zip", "key": "<owner>/uploads/<nama>.zip", "series": "...", "chapter": "16",
                            "title"?: "...", "site"?: "toonz.to", "reasoning"?: ...}
@@ -24,6 +25,7 @@ from ..storage import Storage
 MAX_URLS = 50
 MAX_ZIP_BYTES = 300_000_000
 REASONING = (None, "default", "low", "medium", "high")
+GPU_MODES = (None, "default", "auto", "semi")
 
 
 def _reasoning(p: dict):
@@ -33,13 +35,20 @@ def _reasoning(p: dict):
     return r
 
 
+def _gpu(p: dict):
+    g = p.get("gpu") or None
+    if g not in GPU_MODES:
+        raise jobs.PermanentError(f"mode GPU tidak dikenal: {g!r}")
+    return g
+
+
 def _add_urls(p: dict, log) -> dict:
     urls = p.get("urls")
     if not isinstance(urls, list) or not urls or not all(isinstance(u, str) for u in urls):
         raise jobs.PermanentError("urls harus daftar teks")
     if len(urls) > MAX_URLS:
         raise jobs.PermanentError(f"maks {MAX_URLS} link per permintaan")
-    res = actions.add_urls([u.strip() for u in urls if u.strip()], reasoning=_reasoning(p))
+    res = actions.add_urls([u.strip() for u in urls if u.strip()], reasoning=_reasoning(p), gpu=_gpu(p))
     ok = sum(1 for r in res if not r.get("error"))
     log(f"request add_urls: {ok}/{len(res)} link diterima")
     return {"items": res, "accepted": ok}
@@ -64,7 +73,7 @@ def _import_zip(conn, st: Storage, owner_id: str, p: dict, log) -> dict:
         path = tmp / f"{uuid.uuid4().hex}.zip"
         st.download_to(key, path)  # streaming ke disk, bukan seluruhnya di memori
         res = actions.import_local(str(path), p["series"], p["chapter"], title=p.get("title"),
-                                   site=p.get("site"), reasoning=_reasoning(p), log=log)
+                                   site=p.get("site"), reasoning=_reasoning(p), gpu=_gpu(p), log=log)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     st.delete(key)  # unggahan sudah menjadi halaman raw di storage
@@ -79,7 +88,7 @@ def _retry(p: dict) -> dict:
     except ValueError:
         raise jobs.PermanentError("chapter_id tidak valid") from None
     return actions.retry("", p.get("stage") or "collect", reasoning=_reasoning(p), fresh=bool(p.get("fresh")),
-                         chapter_id=str(cid))
+                         chapter_id=str(cid), gpu=_gpu(p))
 
 
 def run(conn, st: Storage, job: dict, log=print) -> dict:

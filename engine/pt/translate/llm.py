@@ -12,6 +12,7 @@ import base64
 import io
 import json
 import re
+import threading
 import time
 from dataclasses import dataclass, field
 
@@ -26,6 +27,22 @@ PROVIDERS = {
 }
 # harga per 1 juta token (input, output) untuk perkiraan biaya; None = tidak diketahui
 PRICES = {"glm-5-3-flash": (0.15, 0.50), "z-ai/glm-5.3-flash": (0.0525, 0.42), "glm-4.6v-flash": (0.0, 0.0)}
+
+
+# Beberapa chapter diterjemahkan bersamaan (satu thread per chapter). Jarak minimum antar-permintaan GLM berlaku
+# untuk SEMUA thread sekaligus agar total tetap di bawah batas ±20 permintaan/menit penyedia.
+MIN_REQUEST_INTERVAL = 3.0
+_pace_lock = threading.Lock()
+_last_request = 0.0
+
+
+def pace(sleep=time.sleep) -> None:
+    global _last_request
+    with _pace_lock:
+        wait = _last_request + MIN_REQUEST_INTERVAL - time.monotonic()
+        if wait > 0:
+            sleep(wait)
+        _last_request = time.monotonic()
 
 
 class QuotaExhausted(RuntimeError):
@@ -180,6 +197,7 @@ def call_glm(regions: list[dict], images: dict, glossary: dict, context: list[st
                "X-Title": "personal-translator"}
     last = ""
     for attempt in range(5):
+        pace(sleep)
         resp = requests.post(endpoint(provider), headers=headers, json=body, timeout=300)
         if resp.status_code == 429:
             msg = resp.text[:300]
@@ -238,6 +256,7 @@ def polish(items: list[dict], glossary: dict, usage: Usage, log=print, provider=
         headers = {"Authorization": f"Bearer {api_key(provider)}", "Content-Type": "application/json"}
         ok = False
         for attempt in range(3):
+            pace(sleep)
             resp = requests.post(endpoint(provider), headers=headers, json=body, timeout=300)
             if resp.status_code >= 400:
                 log(config.redact(f"    koreksi: HTTP {resp.status_code} {resp.text[:150]}"))

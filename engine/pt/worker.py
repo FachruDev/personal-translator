@@ -21,7 +21,18 @@ from .signals import stop_file, wake, wake_file  # noqa: F401  (diekspor ulang)
 from .storage import Storage
 
 STAGES = {"collect": collect_stage.run, "translate": translate_stage.run, "publish": publish_stage.run}
-LIMITS = {"collect": 1, "translate": 2, "publish": 2, "request": 1}
+LIMITS = {"collect": 1, "translate": 5, "publish": 2, "request": 1}
+MAX_TRANSLATE_WORKERS = 10
+
+
+def limits() -> dict[str, int]:
+    """Job paralel per jenis. Translate: 1 worker = 1 chapter, jumlah dari engine.json "translate_workers".
+    Laju total permintaan GLM tetap dibatasi bersama di translate/llm.py (pace)."""
+    out = dict(LIMITS)
+    n = config.engine_options().get("translate_workers")
+    if isinstance(n, int) and 1 <= n <= MAX_TRANSLATE_WORKERS:
+        out["translate"] = n
+    return out
 REMOTE_WAKE_EVERY = 30  # detik: cek penanda bangun dari web (HEAD storage, tidak membangunkan Postgres)
 BEAT_EVERY = 60         # detik: perbarui worker_heartbeat (hanya saat loop utama memang menyentuh DB)
 
@@ -32,7 +43,7 @@ def remote_wake_key(owner_id: str) -> str:
 
 
 def _ts() -> str:
-    return datetime.now().strftime("%H:%M:%S")
+    return config.wib().strftime("%H:%M:%S")
 
 
 
@@ -183,8 +194,9 @@ class Worker:
         self._backend = backend
         self._backends: dict = {}
         self.log = log or (lambda m: print(f"{_ts()} {m}", flush=True))
-        self.pool = ThreadPoolExecutor(sum(LIMITS.values()))
-        self.running: dict[str, list[tuple[dict, Future]]] = {k: [] for k in LIMITS}
+        self.limits = limits()
+        self.pool = ThreadPoolExecutor(sum(self.limits.values()))
+        self.running: dict[str, list[tuple[dict, Future]]] = {k: [] for k in self.limits}
         self._last_batch_poll = 0.0
         self._last_beat = 0.0
         self._remote_key: str | None = None
@@ -208,7 +220,7 @@ class Worker:
             self.running[kind] = [(j, f) for j, f in items if not f.done()]
 
     def _dispatch(self) -> None:
-        for kind, limit in LIMITS.items():
+        for kind, limit in self.limits.items():
             while len(self.running[kind]) < limit:
                 job = jobs.claim(self.conn, [kind])
                 if not job:
@@ -229,7 +241,9 @@ class Worker:
         queued = gpu.queued_detect(self.conn)
         if gpu.should_start(queued, gpu.collecting_count(self.conn), self.policy):
             try:
-                gpu.start(self.conn, self.st, self.backend_for(), gpu.pick(queued, self.policy), log=self.log)
+                picked = gpu.pick(queued, self.policy)
+                backend = self.backend_for(gpu.backend_name(picked[0]))
+                gpu.start(self.conn, self.st, backend, picked, log=self.log)
                 self._last_batch_poll = time.time()
                 return True
             except Exception as e:  # noqa: BLE001

@@ -19,8 +19,16 @@ def _err(e: BaseException) -> str:
     return config.redact(f"{type(e).__name__}: {e}")
 
 
+def _apply_options(conn, chapter_id, reasoning: str | None = None, gpu: str | None = None) -> None:
+    """Opsi per chapter dari permintaan. None = tidak diubah; "default" = kembali ke bawaan engine.json."""
+    if reasoning:
+        set_option(conn, chapter_id, "reasoning", reasoning)
+    if gpu:
+        set_option(conn, chapter_id, "gpu", gpu)
+
+
 def add_urls(urls: list[str], series: str | None = None, chapter: str | None = None, force: bool = False,
-             reasoning: str | None = None) -> list[dict]:
+             reasoning: str | None = None, gpu: str | None = None) -> list[dict]:
     if (series or chapter) and len(urls) > 1:
         raise ValueError("series/chapter hanya boleh untuk satu URL")
     out = []
@@ -29,8 +37,8 @@ def add_urls(urls: list[str], series: str | None = None, chapter: str | None = N
         for u in urls:
             try:
                 r = intake.add_url(conn, u, series, chapter, force=force)
-                if reasoning and r.get("chapter_id"):
-                    set_option(conn, r["chapter_id"], "reasoning", reasoning)
+                if r.get("chapter_id"):
+                    _apply_options(conn, r["chapter_id"], reasoning, gpu)
                 out.append(r)
             except Exception as e:  # noqa: BLE001  (satu URL salah tidak menghentikan yang lain)
                 out.append({"url": u, "error": _err(e)})
@@ -41,7 +49,7 @@ def add_urls(urls: list[str], series: str | None = None, chapter: str | None = N
 
 
 def import_local(path: str, series: str, chapter: str, title: str | None = None, site: str | None = None,
-                 reasoning: str | None = None, log=print) -> dict:
+                 reasoning: str | None = None, gpu: str | None = None, log=print) -> dict:
     from .storage import Storage
 
     p = Path(path).expanduser()
@@ -50,8 +58,7 @@ def import_local(path: str, series: str, chapter: str, title: str | None = None,
     conn = db.connect()
     try:
         r = intake.add_local(conn, Storage.from_settings(), p, series, chapter, title=title, site=site, log=log)
-        if reasoning:
-            set_option(conn, r["chapter_id"], "reasoning", reasoning)
+        _apply_options(conn, r["chapter_id"], reasoning, gpu)
     finally:
         conn.close()
     wake()
@@ -59,7 +66,7 @@ def import_local(path: str, series: str, chapter: str, title: str | None = None,
 
 
 def retry(chapter_ref: str, stage: str = "collect", reasoning: str | None = None, fresh: bool = False,
-          chapter_id: str | None = None) -> dict:
+          chapter_id: str | None = None, gpu: str | None = None) -> dict:
     """Ulangi chapter "<seri>/<nomor>" (atau langsung `chapter_id`, dipakai permintaan dari web)."""
     if stage not in STAGES:
         raise ValueError(f"tahap tidak dikenal: {stage}")
@@ -68,8 +75,7 @@ def retry(chapter_ref: str, stage: str = "collect", reasoning: str | None = None
     conn = db.connect()
     try:
         cid = chapter_id or find_chapter(conn, chapter_ref)
-        if reasoning:
-            set_option(conn, cid, "reasoning", reasoning)
+        _apply_options(conn, cid, reasoning, gpu)
         cleared = reset_translations(conn, cid) if fresh else 0
         job = jobs.retry_chapter(conn, cid, db.owner_id(conn), stage)
     finally:

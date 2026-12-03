@@ -3,6 +3,11 @@
 Kernel script Kaggle hanya satu file, jadi `build_source()` menggabungkan stage1.py (apa adanya) + RUNNER di bawah.
 Satu-satunya kredensial di dalam kode adalah satu URL presigned (berumur pendek) ke manifest batch; manifest
 berisi URL presigned GET raw dan PUT clean/det/result per chapter. Tidak ada secret .env yang ikut terkirim.
+
+Paralel: `manifest["workers"]` chapter diproses bersamaan (thread). Satu instance model per GPU (T4 x2 -> 2),
+chapter dibagi bergiliran ke GPU. Unduh/unggah, decode/encode gambar, dan GPU saling tumpang tindih. Hasil tiap
+chapter (clean, det.json, result-<id>.json) diunggah begitu chapter itu selesai, jadi worker di PC bisa langsung
+melanjutkan ke translate tanpa menunggu chapter lain.
 """
 
 from __future__ import annotations
@@ -16,6 +21,7 @@ RUNNER = r'''
 
 # ============================================================================ runner (personal-translator)
 import json as _json
+import os as _os
 import subprocess as _sp
 import sys as _sys
 import time as _time
@@ -37,45 +43,61 @@ def _put(u, data, ctype):
         return r.status
 
 
+def _chapter(ch, st, work, n, total):
+    tag = ch["chapter_id"][:8]
+    res = {"chapter_id": ch["chapter_id"], "ok": False, "device": st.device}
+    t1 = _time.time()
+    try:
+        raw = work / ch["chapter_id"] / "raw"
+        clean = work / ch["chapter_id"] / "clean"
+        raw.mkdir(parents=True, exist_ok=True)
+        with _Pool(8) as ex:
+            blobs = list(ex.map(lambda p: _get(p["get"]), ch["pages"]))
+        for p, b in zip(ch["pages"], blobs):
+            (raw / p["name"]).write_bytes(b)
+        del blobs
+        det = st.process_chapter(raw, clean, log=lambda s: print(f"[{tag}]", s, flush=True))
+
+        def _up(p):
+            return _put(p["put_clean"], (clean / (Path(p["name"]).stem + ".webp")).read_bytes(), "image/webp")
+
+        with _Pool(8) as ex:
+            list(ex.map(_up, ch["pages"]))
+        _put(ch["put_det"], _json.dumps(det).encode(), "application/json")
+        res.update(ok=True, pages=len(det), seconds=round(_time.time() - t1, 1))
+    except Exception as e:
+        _tb.print_exc()
+        res["error"] = repr(e)[:500]
+        res["seconds"] = round(_time.time() - t1, 1)
+    print(f"chapter {n}/{total}", ch["chapter_id"], res, flush=True)
+    try:  # hasil per chapter langsung diunggah: worker di PC tidak menunggu chapter lain
+        _put(ch["put_result"], _json.dumps(res).encode(), "application/json")
+    except Exception:
+        _tb.print_exc()
+    return res
+
+
 def _main():
     t0 = _time.time()
-    _sp.run([_sys.executable, "-m", "pip", "install", "-q", "transformers>=4.57"], check=False)
+    if not _os.environ.get("PT_RUNNER_NO_PIP"):
+        _sp.run([_sys.executable, "-m", "pip", "install", "-q", "transformers>=4.57"], check=False)
     m = _json.loads(_get(MANIFEST_URL))
-    st = Stage1(log=lambda s: print(s, flush=True))
-    print("batch", m["batch_id"], "device", st.device, "siap dalam", round(_time.time() - t0), "dtk", flush=True)
-    work = Path("/kaggle/temp/pt") if Path("/kaggle").exists() else Path("/tmp/pt")
-    summary = {"batch_id": m["batch_id"], "device": st.device, "setup_seconds": round(_time.time() - t0, 1),
-               "chapters": []}
-    for ch in m["chapters"]:
-        res = {"chapter_id": ch["chapter_id"], "ok": False}
-        t1 = _time.time()
-        try:
-            raw = work / ch["chapter_id"] / "raw"
-            clean = work / ch["chapter_id"] / "clean"
-            raw.mkdir(parents=True, exist_ok=True)
-            with _Pool(8) as ex:
-                blobs = list(ex.map(lambda p: _get(p["get"]), ch["pages"]))
-            for p, b in zip(ch["pages"], blobs):
-                (raw / p["name"]).write_bytes(b)
-            det = st.process_chapter(raw, clean)
-
-            def _up(p):
-                return _put(p["put_clean"], (clean / (Path(p["name"]).stem + ".webp")).read_bytes(), "image/webp")
-
-            with _Pool(8) as ex:
-                list(ex.map(_up, ch["pages"]))
-            _put(ch["put_det"], _json.dumps(det).encode(), "application/json")
-            res.update(ok=True, pages=len(det), seconds=round(_time.time() - t1, 1))
-        except Exception as e:
-            _tb.print_exc()
-            res["error"] = repr(e)[:500]
-            res["seconds"] = round(_time.time() - t1, 1)
-        print("chapter", ch["chapter_id"], res, flush=True)
-        try:
-            _put(ch["put_result"], _json.dumps(res).encode(), "application/json")
-        except Exception:
-            _tb.print_exc()
-        summary["chapters"].append(res)
+    import torch as _torch
+    n_gpu = _torch.cuda.device_count() if _torch.cuda.is_available() else 0
+    devices = [f"cuda:{i}" for i in range(n_gpu)] or ["cpu"]
+    stages = [Stage1(device=d, log=lambda s: print(s, flush=True)) for d in devices]
+    chapters = m["chapters"]
+    workers = max(1, min(int(m.get("workers") or 1), len(chapters)))
+    print("batch", m["batch_id"], "perangkat", devices, "worker", workers, "chapter", len(chapters),
+          "siap dalam", round(_time.time() - t0), "dtk", flush=True)
+    work = Path(_os.environ.get("PT_RUNNER_WORK")
+                or ("/kaggle/temp/pt" if Path("/kaggle").exists() else "/tmp/pt"))
+    summary = {"batch_id": m["batch_id"], "devices": devices, "workers": workers,
+               "setup_seconds": round(_time.time() - t0, 1), "chapters": []}
+    with _Pool(workers) as ex:
+        futs = [ex.submit(_chapter, ch, stages[i % len(stages)], work, i + 1, len(chapters))
+                for i, ch in enumerate(chapters)]
+        summary["chapters"] = [f.result() for f in futs]
     summary["seconds"] = round(_time.time() - t0, 1)
     _put(m["put_result"], _json.dumps(summary).encode(), "application/json")
     print("TOTAL", summary["seconds"], "dtk", flush=True)

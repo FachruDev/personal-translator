@@ -42,13 +42,15 @@ def _ensure_worker() -> dict:
 
 @mcp.tool()
 def add_chapters(urls: list[str], series: str | None = None, chapter: str | None = None, force: bool = False,
-                 reasoning: str | None = None) -> dict:
+                 reasoning: str | None = None, gpu_mode: str | None = None) -> dict:
     """Tambahkan satu atau banyak URL chapter komik (boleh dari situs berbeda). Semuanya diproses otomatis:
     ambil gambar -> deteksi & hapus teks (GPU Kaggle, satu batch) -> terjemah GLM -> koreksi -> terbit.
     series/chapter: isi manual hanya bila URL tidak bisa ditebak (satu URL saja). force=True: ulangi chapter yang
     sudah terbit. reasoning: mode berpikir GLM untuk chapter ini ("default", "medium", "low"); kosong = bawaan.
-    Pantau dengan tool `status`."""
-    res = _safe(lambda: {"ok": True, "chapters": actions.add_urls(urls, series, chapter, force, reasoning)})
+    gpu_mode: "auto" (Kaggle API, bisa antre lama) | "semi" (pemilik menempel kode sementara di notebook; kodenya
+    muncul di tool `status`) | kosong = bawaan engine.json. Pantau dengan tool `status`."""
+    res = _safe(lambda: {"ok": True, "chapters": actions.add_urls(urls, series, chapter, force, reasoning,
+                                                                  gpu=gpu_mode)})
     if res.get("ok"):
         res["worker"] = _ensure_worker()
     return res
@@ -56,11 +58,12 @@ def add_chapters(urls: list[str], series: str | None = None, chapter: str | None
 
 @mcp.tool()
 def import_chapter(path: str, series: str, chapter: str, title: str | None = None, site: str | None = None,
-                   reasoning: str | None = None) -> dict:
+                   reasoning: str | None = None, gpu_mode: str | None = None) -> dict:
     """Impor chapter dari folder atau .zip gambar di PC (untuk situs yang tidak bisa diambil otomatis), lalu
     lanjut otomatis ke deteksi, terjemah, dan terbit. Gambar diurutkan menurut nama (Page_2 sebelum Page_10);
-    gambar kecil (thumbnail/ikon) dilewati."""
-    res = _safe(actions.import_local, path, series, chapter, title=title, site=site, reasoning=reasoning, log=_log)
+    gambar kecil (thumbnail/ikon) dilewati. gpu_mode: "auto" | "semi" | kosong (lihat add_chapters)."""
+    res = _safe(actions.import_local, path, series, chapter, title=title, site=site, reasoning=reasoning,
+                gpu=gpu_mode, log=_log)
     if res.get("chapter_id"):
         res["worker"] = _ensure_worker()
     return res
@@ -68,19 +71,24 @@ def import_chapter(path: str, series: str, chapter: str, title: str | None = Non
 
 @mcp.tool()
 def status(include_published: bool = False) -> dict:
-    """Ringkasan: status tiap chapter, antrean job, batch GPU terakhir, kejadian/error terbaru, biaya."""
+    """Ringkasan: status tiap chapter, antrean job, batch GPU terakhir, kejadian/error terbaru, biaya.
+    Bila ada batch mode semi yang menunggu, hasilnya memuat `gpu_code`: satu baris kode sementara untuk ditempel
+    ke sel notebook Kaggle (GPU, Internet ON) lalu Run."""
     def run():
         s = status_mod.summary(include_published=include_published)
-        return {"ok": True, "text": status_mod.render(s), "worker_running": worker.is_running()}
+        return {"ok": True, "text": status_mod.render(s), "gpu_code": s.get("gpu_code"),
+                "worker_running": worker.is_running()}
     return _safe(run)
 
 
 @mcp.tool()
-def retry(chapter: str, from_stage: str = "collect", reasoning: str | None = None, fresh: bool = False) -> dict:
+def retry(chapter: str, from_stage: str = "collect", reasoning: str | None = None, fresh: bool = False,
+          gpu_mode: str | None = None) -> dict:
     """Ulangi chapter "<seri>/<nomor>" mulai dari tahap collect | detect | translate | publish.
     Untuk menerjemahkan ulang dengan mode berpikir lain: from_stage="translate", reasoning="low", fresh=True
-    (fresh mengosongkan terjemahan lama; tanpa itu terjemahan di DB dipakai ulang)."""
-    res = _safe(actions.retry, chapter, from_stage, reasoning=reasoning, fresh=fresh)
+    (fresh mengosongkan terjemahan lama; tanpa itu terjemahan di DB dipakai ulang).
+    gpu_mode: "auto" | "semi" untuk deteksi ulang chapter ini (lihat add_chapters); kosong = tidak diubah."""
+    res = _safe(actions.retry, chapter, from_stage, reasoning=reasoning, fresh=fresh, gpu=gpu_mode)
     if res.get("queued"):
         res["worker"] = _ensure_worker()
     return res

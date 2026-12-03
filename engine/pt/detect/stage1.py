@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 import urllib.request
 from pathlib import Path
 
@@ -27,6 +28,10 @@ LAMA_PATH = Path(os.environ.get("PT_LAMA", Path.home() / ".cache" / "personal-tr
 
 
 class Stage1:
+    # Beberapa chapter bisa memakai satu instance bersamaan (thread). Bila GPU kehabisan memori, halaman itu
+    # diulang sendirian di bawah kunci ini (chapter lain menunggu sebentar) alih-alih membuat chapter gagal.
+    _oom_lock = threading.Lock()
+
     def __init__(self, device: str | None = None, threshold: float = 0.35, log=print):
         import torch
         from transformers import AutoImageProcessor
@@ -120,18 +125,32 @@ class Stage1:
         return Image.fromarray(out)
 
     # ------------------------------------------------------------------ chapter
-    def process_chapter(self, raw_dir: Path, out_dir: Path) -> dict:
+    def _page(self, img: Image.Image) -> tuple[list[dict], Image.Image]:
+        try:
+            with self._oom_lock:  # hanya menahan bila sedang ada halaman yang diulang karena OOM
+                pass
+            dets = self.detect(img)
+            return dets, self.inpaint(img, dets)
+        except RuntimeError as e:
+            if "out of memory" not in str(e).lower():
+                raise
+            with self._oom_lock:
+                self.torch.cuda.empty_cache()
+                dets = self.detect(img)
+                return dets, self.inpaint(img, dets)
+
+    def process_chapter(self, raw_dir: Path, out_dir: Path, log=None) -> dict:
+        log = log or self.log
         out_dir.mkdir(parents=True, exist_ok=True)
         det_all = {}
         pages = sorted(p for p in raw_dir.iterdir() if p.suffix.lower() in (".webp", ".jpg", ".jpeg", ".png"))
         for i, p in enumerate(pages, 1):
             img = Image.open(p).convert("RGB")
-            dets = self.detect(img)
-            clean = self.inpaint(img, dets)
+            dets, clean = self._page(img)
             clean.save(out_dir / f"{p.stem}.webp", "WEBP", quality=92)
             det_all[p.stem] = {"w": img.width, "h": img.height, "dets": dets}
             n_txt = sum(1 for d in dets if d["label"] != "bubble")
-            self.log(f"  {i}/{len(pages)} {p.name}: {n_txt} teks, {len(dets) - n_txt} balon")
+            log(f"  {i}/{len(pages)} {p.name}: {n_txt} teks, {len(dets) - n_txt} balon")
         return det_all
 
 

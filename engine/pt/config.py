@@ -9,9 +9,20 @@ from __future__ import annotations
 import os
 import re
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 ROOT = Path(os.environ.get("PT_ROOT") or Path(__file__).resolve().parents[2])
+
+# Waktu tampilan: WIB (Jawa Barat, UTC+7, tanpa DST). Offset tetap agar tidak butuh paket tzdata di Windows.
+WIB = timezone(timedelta(hours=7), "WIB")
+
+
+def wib(dt: datetime | None = None) -> datetime:
+    """Waktu dalam WIB. `dt` tanpa zona dianggap UTC (kolom timestamptz selalu punya zona)."""
+    if dt is None:
+        return datetime.now(WIB)
+    return (dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)).astimezone(WIB)
 
 # Nama variabel yang nilainya rahasia (dipakai redact). Tambahkan di sini bila ada secret baru.
 SECRET_ENV = (
