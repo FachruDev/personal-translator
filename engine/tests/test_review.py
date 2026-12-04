@@ -6,7 +6,7 @@ import pytest
 
 from pt import config, jobs
 from pt.pipeline import context
-from pt.pipeline.review import review_pages
+from pt.pipeline.review import remove_pages, review_pages
 from tests.fakes import FakeStorage
 from tests.test_queue import _mk_chapter, conn, schema  # noqa: F401  (fixture DB skema sementara)
 
@@ -100,3 +100,32 @@ def test_review_guards(conn):  # noqa: F811
     with pytest.raises(jobs.PermanentError, match="tidak ada di chapter"):
         review_pages(conn, st, cid, [9], proceed=False)
     assert len(st.objects) == 2  # tidak ada yang terhapus
+
+
+def test_remove_pages_from_published_chapter_keeps_det_and_regions_in_step(conn):  # noqa: F811
+    """Buang halaman iklan dari chapter terbit: det.json & region_key ikut nomor baru, objek storage terhapus."""
+    import json
+
+    st = FakeStorage()
+    owner, cid = _mk_chapter(conn, 34)
+    _pages(conn, cid, 4, st)
+    conn.execute("UPDATE pages SET out_key = replace(raw_key, '/raw/', '/out/') WHERE chapter_id = %s", (cid,))
+    for p in conn.execute("SELECT id, idx, out_key FROM pages WHERE chapter_id = %s", (cid,)).fetchall():
+        st.put_bytes(p["out_key"], b"o")
+        conn.execute("INSERT INTO regions (page_id, region_key, ord, bbox, label, translated_text) "
+                     "VALUES (%s, %s, 1, '{0,0,1,1}', 'bubble', %s)", (p["id"], f"{p['idx']}:bubble:0,0,1,1", f"t{p['idx']}"))
+    jobs.set_chapter_status(conn, cid, "published")
+    ctx = context.load(conn, cid)
+    st.put_bytes(ctx.det_key, json.dumps({f"{i:03d}": {"w": i} for i in range(1, 5)}).encode())
+
+    assert remove_pages(conn, st, cid, [1, 4]) == {"deleted": 2, "pages": 2}
+    rows = conn.execute("""SELECT p.idx, p.raw_key, r.region_key, r.translated_text FROM pages p
+                           JOIN regions r ON r.page_id = p.id WHERE p.chapter_id = %s ORDER BY p.idx""", (cid,)).fetchall()
+    assert [(r["idx"], r["raw_key"], r["region_key"], r["translated_text"]) for r in rows] == [
+        (1, "u/seri-uji/raw/002.webp", "1:bubble:0,0,1,1", "t2"),
+        (2, "u/seri-uji/raw/003.webp", "2:bubble:0,0,1,1", "t3"),
+    ]
+    assert json.loads(st.get_bytes(ctx.det_key)) == {"001": {"w": 2}, "002": {"w": 3}}
+    assert not any(k.endswith(("001.webp", "004.webp")) for k in st.objects)
+    ch = conn.execute("SELECT status, page_count FROM chapters WHERE id = %s", (cid,)).fetchone()
+    assert (ch["status"], ch["page_count"]) == ("published", 2)
