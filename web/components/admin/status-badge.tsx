@@ -25,7 +25,7 @@ export function StatusBadge({ status }: { status: string }) {
       : ["failed", "blocked", "needs_verification"].includes(status)
         ? "bg-danger/15 text-danger"
         : status === "paused" || status === "needs_review"
-          ? "bg-accent/15 text-accent"
-          : "bg-surface-2 text-foreground";
-  return <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${tone}`}>{LABEL[status] ?? status}</span>;
+          ? "bg-warning/15 text-warning"
+          : "bg-surface-3 text-muted";
+  return <span className={`inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-[11px] font-medium ${tone}`}>{LABEL[status] ?? status}</span>;
 }

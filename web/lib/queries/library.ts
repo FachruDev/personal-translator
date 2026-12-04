@@ -22,7 +22,9 @@ const coverExpr = sql`coalesce(s.cover_key, (
   where c2.series_id = s.id and c2.status = 'published' and p.out_key is not null
   order by c2.number, p.idx limit 1))`;
 
-export async function listSeries(ownerId: string, q?: string): Promise<SeriesCard[]> {
+export type SeriesSort = "terbaru" | "judul";
+
+export async function listSeries(ownerId: string, q?: string, sort: SeriesSort = "terbaru"): Promise<SeriesCard[]> {
   const term = q?.trim() ? `%${q.trim().replace(/[%_\\]/g, (m) => `\\${m}`)}%` : null;
   const rows = await db.execute(sql`
     select s.id, s.slug, s.title, ${coverExpr} as cover_key,
@@ -32,7 +34,7 @@ export async function listSeries(ownerId: string, q?: string): Promise<SeriesCar
     where s.owner_id = ${ownerId} ${term ? sql`and s.title ilike ${term}` : sql``}
     group by s.id
     having count(c.id) filter (where c.status = 'published') > 0
-    order by max(c.published_at) desc nulls last, s.title`);
+    order by ${sort === "judul" ? sql`s.title` : sql`max(c.published_at) desc nulls last, s.title`}`);
   return rows.rows.map((r) => ({
     id: String(r.id),
     slug: String(r.slug),
@@ -88,6 +90,46 @@ function toChapterItem(r: Record<string, unknown>): ChapterItem {
     pageCount: r.page_count == null ? null : Number(r.page_count),
     coverKey: (r.cover_key as string | null) ?? null,
   };
+}
+
+export type SeriesUpdate = SeriesCard & {
+  synopsis: string | null;
+  latest: { id: string; number: string; publishedAt: Date | null }[];
+};
+
+/** Beranda: seri diurutkan dari update terbaru, masing-masing dengan maks. 3 chapter terbaru. */
+export async function latestUpdates(ownerId: string, limit = 18): Promise<SeriesUpdate[]> {
+  const rows = await db.execute(sql`
+    select s.id, s.slug, s.title, ${coverExpr} as cover_key, coalesce(s.synopsis, s.glossary->>'notes') as synopsis,
+           agg.chapter_count, agg.last_published_at, latest.items
+    from series s
+    join lateral (
+      select count(*)::int as chapter_count, max(c.published_at) as last_published_at
+      from chapters c where c.series_id = s.id and c.status = 'published'
+    ) agg on agg.chapter_count > 0
+    cross join lateral (
+      select coalesce(jsonb_agg(jsonb_build_object('id', x.id, 'number', x.number::text, 'published_at', x.published_at)
+                                order by x.number desc), '[]'::jsonb) as items
+      from (select c.id, c.number, c.published_at from chapters c
+            where c.series_id = s.id and c.status = 'published' order by c.number desc limit 3) x
+    ) latest
+    where s.owner_id = ${ownerId}
+    order by agg.last_published_at desc nulls last, s.title
+    limit ${limit}`);
+  return rows.rows.map((r) => ({
+    id: String(r.id),
+    slug: String(r.slug),
+    title: String(r.title),
+    coverKey: (r.cover_key as string | null) ?? null,
+    synopsis: (r.synopsis as string | null) || null,
+    chapterCount: Number(r.chapter_count),
+    lastPublishedAt: r.last_published_at ? new Date(String(r.last_published_at)) : null,
+    latest: ((r.items ?? []) as { id: string; number: string; published_at: string | null }[]).map((c) => ({
+      id: String(c.id),
+      number: String(c.number),
+      publishedAt: c.published_at ? new Date(c.published_at) : null,
+    })),
+  }));
 }
 
 export async function favoriteSeries(userId: string, ownerId: string): Promise<SeriesCard[]> {

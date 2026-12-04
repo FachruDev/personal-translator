@@ -32,7 +32,7 @@ export function RetryMenu({ chapterId }: { chapterId: string }) {
             setMsg(r?.message ?? null);
           });
         }}
-        className="rounded-md border border-border bg-surface-2 px-2 py-1 text-xs"
+        className="h-8 rounded-lg border border-border bg-surface-2 px-2 text-xs text-muted hover:border-border-strong"
       >
         <option value="">Ulangi…</option>
         {OPTIONS.map((o) => (

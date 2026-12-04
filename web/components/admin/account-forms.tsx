@@ -8,10 +8,10 @@ import { type AccountState, createReader, resetPassword, setBanned } from "@/lib
 function TempPassword({ state }: { state: AccountState }) {
   if (!state?.tempPassword) return null;
   return (
-    <div className="rounded-lg border border-accent/40 bg-accent/10 p-3 text-sm">
+    <div className="rounded-xl border border-warning/40 bg-warning/10 p-3.5 text-sm">
       <p>
         Kata sandi sementara{state.username ? ` untuk ${state.username}` : ""}:{" "}
-        <code className="select-all rounded bg-background px-1.5 py-0.5 font-mono">{state.tempPassword}</code>
+        <code className="rounded bg-background px-1.5 py-0.5 font-mono select-all">{state.tempPassword}</code>
       </p>
       <p className="mt-1 text-xs text-muted">Ditampilkan sekali saja. Berikan ke temanmu; ia wajib menggantinya saat login pertama.</p>
     </div>
@@ -22,9 +22,9 @@ export function CreateReaderForm() {
   const [state, action, pending] = useActionState(createReader, null);
   return (
     <form action={action} className="space-y-3">
-      <div className="grid gap-3 sm:grid-cols-2">
+      <div className="grid gap-3">
         <Field label="Username" name="username" autoCapitalize="none" required hint="huruf kecil, angka, titik, _" />
-        <Field label="Nama tampilan" name="name" required />
+        <Field label="Nama tampilan" name="name" maxLength={40} required />
       </div>
       {state && !state.ok ? <p className="text-sm text-danger">{state.message}</p> : null}
       <TempPassword state={state} />
@@ -46,7 +46,7 @@ export function AccountActions({ id, banned }: { id: string; banned: boolean }) 
           variant={banned ? "ghost" : "danger"}
           pending={pending}
           onClick={() => start(async () => setState(await setBanned(id, !banned)))}
-          className="px-3 py-1.5 text-xs"
+          size="sm"
         >
           {banned ? "Aktifkan" : "Nonaktifkan"}
         </Button>
@@ -55,7 +55,7 @@ export function AccountActions({ id, banned }: { id: string; banned: boolean }) 
           variant="ghost"
           pending={pending}
           onClick={() => confirm("Reset kata sandi akun ini?") && start(async () => setState(await resetPassword(id)))}
-          className="px-3 py-1.5 text-xs"
+          size="sm"
         >
           Reset sandi
         </Button>

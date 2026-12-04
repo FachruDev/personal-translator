@@ -27,6 +27,17 @@ const csp = [
   "frame-ancestors 'none'",
 ].join("; ");
 
+const PRIVATE_PATHS = [
+  "/admin",
+  "/admin/:path*",
+  "/api/:path*",
+  "/login",
+  "/daftar",
+  "/ganti-sandi",
+  "/favorit",
+  "/riwayat",
+];
+
 const nextConfig: NextConfig = {
   cacheComponents: true,
   partialPrefetching: true,
@@ -48,11 +59,15 @@ const nextConfig: NextConfig = {
           { key: "X-Content-Type-Options", value: "nosniff" },
           { key: "Referrer-Policy", value: "no-referrer" },
           { key: "X-Frame-Options", value: "DENY" },
-          { key: "X-Robots-Tag", value: "noindex, nofollow" },
           { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" },
           ...(isDev ? [] : [{ key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains" }]),
         ],
       },
+      // area baca boleh diindeks; area pribadi & API tidak (lapisan kedua selain metadata robots di halamannya)
+      ...PRIVATE_PATHS.map((source) => ({
+        source,
+        headers: [{ key: "X-Robots-Tag", value: "noindex, nofollow" }],
+      })),
     ];
   },
 };

@@ -15,7 +15,7 @@ type Row = { id: string; file: File; chapter: string; state: RowState; note?: st
 
 const stateClass: Record<RowState, string> = {
   siap: "text-muted",
-  mengunggah: "text-accent",
+  mengunggah: "text-warning",
   terkirim: "text-success",
   gagal: "text-danger",
 };

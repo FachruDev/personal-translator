@@ -43,7 +43,7 @@ export function ReviewGrid({ chapterId, pages, editable }: { chapterId: string; 
   return (
     <div className="space-y-4">
       {editable ? (
-        <div className="sticky top-0 z-10 space-y-2 rounded-xl border border-border bg-surface/95 p-3 backdrop-blur">
+        <div className="sticky top-14 z-10 space-y-2 rounded-2xl border border-border bg-surface/95 p-3.5 backdrop-blur lg:top-2">
           <p className="text-sm">
             {marked.size ? (
               <>
@@ -84,7 +84,7 @@ export function ReviewGrid({ chapterId, pages, editable }: { chapterId: string; 
                 aria-label={`Halaman ${p.idx}${on ? " (ditandai untuk dihapus)" : ""}`}
                 disabled={!editable}
                 className={`relative block w-full overflow-hidden rounded-lg border-2 text-left transition ${
-                  on ? "border-danger opacity-60" : "border-border hover:border-accent"
+                  on ? "border-danger opacity-60" : "border-border hover:border-border-strong"
                 }`}
               >
                 {/* eslint-disable-next-line @next/next/no-img-element -- URL presigned berumur pendek, bukan aset statis */}
@@ -102,7 +102,7 @@ export function ReviewGrid({ chapterId, pages, editable }: { chapterId: string; 
                   {p.bytes ? ` · ${Math.round(p.bytes / 1024)} KB` : ""}
                 </span>
               </button>
-              <a href={p.url} target="_blank" rel="noreferrer" className="mt-1 block text-center text-xs text-accent">
+              <a href={p.url} target="_blank" rel="noreferrer" className="mt-1 block text-center text-xs text-accent-text hover:underline">
                 Lihat ukuran penuh ↗
               </a>
             </li>

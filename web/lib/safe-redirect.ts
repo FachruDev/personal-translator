@@ -12,6 +12,8 @@ export function safeNext(next: string | null | undefined, fallback = "/"): strin
   }
   if (u.origin !== "http://local.invalid") return fallback;
   const path = u.pathname + u.search + u.hash;
-  if (path.startsWith("//") || path.startsWith("/login") || path.startsWith("/api/")) return fallback;
+  if (path.startsWith("//") || path.startsWith("/login") || path.startsWith("/daftar") || path.startsWith("/api/")) {
+    return fallback;
+  }
   return path;
 }

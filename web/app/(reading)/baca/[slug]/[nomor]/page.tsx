@@ -1,24 +1,46 @@
+import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 
 import { Reader } from "@/components/reader/reader";
-import { contentOwnerId, requireViewer } from "@/lib/dal";
-import { readerChapter } from "@/lib/queries/series";
-import { presignGet } from "@/lib/storage";
+import { contentOwnerId, getReader } from "@/lib/dal";
+import { readerChapter, seriesMeta } from "@/lib/queries/series";
+import { SITE_NAME } from "@/lib/site";
+import { decodeSlug } from "@/lib/slug";
+import { presignImage } from "@/lib/storage";
+
+export async function generateMetadata({ params }: PageProps<"/baca/[slug]/[nomor]">): Promise<Metadata> {
+  const { slug: raw, nomor } = await params;
+  const slug = decodeSlug(raw);
+  const m = slug ? await seriesMeta(await contentOwnerId(), slug, nomor) : null;
+  if (!m || !slug) return { title: "Chapter tidak ditemukan", robots: { index: false } };
+  const title = `${m.title} Chapter ${nomor} Bahasa Indonesia`;
+  const description = `Baca ${m.title} chapter ${nomor} bahasa Indonesia gratis di ${SITE_NAME}. ${m.synopsis ?? ""}`
+    .trim()
+    .slice(0, 300);
+  return {
+    title,
+    description,
+    alternates: { canonical: `/baca/${slug}/${nomor}` },
+    openGraph: { type: "article", title, description, url: `/baca/${slug}/${nomor}`, images: [{ url: `/sampul/${slug}` }] },
+  };
+}
 
 async function Chapter({ params }: { params: PageProps<"/baca/[slug]/[nomor]">["params"] }) {
-  const v = await requireViewer();
-  const { slug, nomor } = await params;
-  const ch = await readerChapter(await contentOwnerId(), v.userId, decodeURIComponent(slug), nomor);
+  const { slug: raw, nomor } = await params;
+  const slug = decodeSlug(raw);
+  if (!slug) notFound();
+  const v = await getReader();
+  const ch = await readerChapter(await contentOwnerId(), v?.userId ?? null, slug, nomor);
   if (!ch) notFound();
-  // URL presigned ±1 jam, dibuat di server hanya untuk pengguna yang login (bucket tetap privat)
+  // URL presigned berumur pendek, hanya untuk chapter yang sudah terbit (bucket tetap privat)
   const pages = await Promise.all(
     ch.pages.map(async (p) => ({
       idx: p.idx,
       width: p.width,
       height: p.height,
-      raw: await presignGet(p.rawKey),
-      out: p.outKey ? await presignGet(p.outKey) : null,
+      raw: await presignImage(p.rawKey),
+      out: p.outKey ? await presignImage(p.outKey) : null,
     })),
   );
   return (
@@ -27,9 +49,11 @@ async function Chapter({ params }: { params: PageProps<"/baca/[slug]/[nomor]">["
       seriesSlug={ch.seriesSlug}
       seriesTitle={ch.seriesTitle}
       number={ch.number}
+      numbers={ch.numbers}
       prev={ch.prev}
       next={ch.next}
       initialPage={ch.lastPage}
+      signedIn={Boolean(v)}
       pages={pages}
     />
   );
@@ -37,7 +61,14 @@ async function Chapter({ params }: { params: PageProps<"/baca/[slug]/[nomor]">["
 
 export default function ReadPage({ params }: PageProps<"/baca/[slug]/[nomor]">) {
   return (
-    <Suspense fallback={<div className="flex min-h-screen items-center justify-center text-sm text-muted">Memuat chapter…</div>}>
+    <Suspense
+      fallback={
+        <div className="flex min-h-screen flex-col items-center justify-center gap-3 text-sm text-muted">
+          <span className="size-6 animate-spin rounded-full border-2 border-border-strong border-t-accent" aria-hidden />
+          Memuat chapter…
+        </div>
+      }
+    >
       <Chapter params={params} />
     </Suspense>
   );

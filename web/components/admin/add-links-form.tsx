@@ -12,13 +12,13 @@ export function AddLinksForm() {
   return (
     <form action={action} className="space-y-3">
       <label className="flex flex-col gap-1.5 text-sm">
-        <span className="text-muted">Link chapter (satu per baris, boleh beda situs, maks 50)</span>
+        <span className="font-medium text-muted">Link chapter (satu per baris, boleh beda situs, maks 50)</span>
         <textarea
           name="urls"
           rows={6}
           required
           placeholder="https://comix.to/title/.../chapter-19"
-          className="rounded-lg border border-border bg-surface-2 px-3 py-2.5 font-mono text-sm outline-none focus:border-accent"
+          className="rounded-xl border border-border bg-surface-2 px-3.5 py-2.5 font-mono text-sm outline-none placeholder:text-subtle focus:border-border-strong focus:ring-2 focus:ring-accent/30"
         />
       </label>
       <div className="grid gap-3 sm:grid-cols-2">

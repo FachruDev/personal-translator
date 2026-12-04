@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { Suspense } from "react";
 
 import { ReviewGrid } from "@/components/admin/review-grid";
+import { PageHeader } from "@/components/admin/page-header";
 import { StatusBadge } from "@/components/admin/status-badge";
 import { SectionSkeleton } from "@/components/ui/skeleton";
 import { contentOwnerId, requireOwner } from "@/lib/dal";
@@ -20,19 +21,15 @@ async function Review({ params }: { params: PageProps<"/admin/periksa/[id]">["pa
   const editable = ch.status === REVIEW_STATUS;
   return (
     <>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h1 className="text-lg font-bold">
-            {ch.title} · Ch. {ch.number}
-          </h1>
-          <p className="text-sm text-muted">{ch.pages.length} halaman hasil collect</p>
-        </div>
-        <StatusBadge status={ch.status} />
-      </div>
+      <PageHeader
+        title={`${ch.title} · Ch. ${ch.number}`}
+        description={`${ch.pages.length} halaman hasil collect`}
+        actions={<StatusBadge status={ch.status} />}
+      />
       {!editable ? (
-        <p className="rounded-lg border border-border p-3 text-sm text-muted">
+        <p className="rounded-xl border border-border bg-surface p-3.5 text-sm text-muted">
           Chapter ini tidak sedang menunggu diperiksa, jadi halaman hanya bisa dilihat.{" "}
-          <Link href="/admin" className="text-accent">
+          <Link href="/admin" className="text-accent-text hover:underline">
             Kembali ke Status
           </Link>
         </p>
@@ -44,7 +41,7 @@ async function Review({ params }: { params: PageProps<"/admin/periksa/[id]">["pa
 
 export default function ReviewPage({ params }: PageProps<"/admin/periksa/[id]">) {
   return (
-    <section className="space-y-4">
+    <section className="space-y-6">
       <Suspense fallback={<SectionSkeleton />}>
         <Review params={params} />
       </Suspense>

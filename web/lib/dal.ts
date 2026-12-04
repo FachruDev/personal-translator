@@ -2,7 +2,7 @@ import "server-only";
 
 import { eq, sql } from "drizzle-orm";
 import { headers } from "next/headers";
-import { redirect } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { cache } from "react";
 
 import { auth } from "./auth";
@@ -51,18 +51,31 @@ async function engineUserId(authUserId: string, name: string): Promise<string> {
   return again[0].id;
 }
 
-/** Halaman/aksi yang butuh login. Akun baru wajib ganti kata sandi sementara dulu. */
-export async function requireViewer(opts: { allowPasswordChange?: boolean } = {}): Promise<Viewer> {
+/**
+ * Pembaca opsional (tamu = null). Akun yang masih memakai kata sandi sementara diarahkan ganti sandi dulu,
+ * supaya kata sandi dari pemilik tidak dipakai terus.
+ */
+export async function getReader(): Promise<Viewer | null> {
   const v = await getViewer();
-  if (!v) redirect("/login");
+  if (v?.mustChangePassword) redirect("/ganti-sandi");
+  return v;
+}
+
+/** Halaman/aksi yang butuh login. Akun baru wajib ganti kata sandi sementara dulu. */
+export async function requireViewer(opts: { allowPasswordChange?: boolean; next?: string } = {}): Promise<Viewer> {
+  const v = await getViewer();
+  if (!v) redirect(opts.next ? `/login?next=${encodeURIComponent(opts.next)}` : "/login");
   if (v.mustChangePassword && !opts.allowPasswordChange) redirect("/ganti-sandi");
   return v;
 }
 
-/** Area pengelola: peran owner dicek DI SERVER (bukan sekadar menyembunyikan menu). */
+/**
+ * Area pengelola: peran owner dicek DI SERVER di setiap halaman & Server Action (bukan sekadar menyembunyikan menu).
+ * Bukan pemilik -> 404 (tidak mengakui keberadaan area kelola).
+ */
 export async function requireOwner(): Promise<Viewer> {
-  const v = await requireViewer();
-  if (v.role !== "owner") redirect("/");
+  const v = await requireViewer({ next: "/admin" });
+  if (v.role !== "owner") notFound();
   return v;
 }
 

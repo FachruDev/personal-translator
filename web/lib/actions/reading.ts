@@ -4,15 +4,19 @@ import { and, eq, sql } from "drizzle-orm";
 import { refresh } from "next/cache";
 import { z } from "zod";
 
-import { contentOwnerId, requireViewer } from "@/lib/dal";
+import { contentOwnerId, getViewer, requireViewer } from "@/lib/dal";
 import { db } from "@/lib/db";
 import { favorites, readingProgress } from "@/lib/db/schema";
 
 const uuid = z.string().uuid();
 
-/** Simpan posisi baca (dipanggil reader, di-debounce di klien). Chapter harus milik library dan sudah terbit. */
+/**
+ * Simpan posisi baca (dipanggil reader, di-debounce di klien). Chapter harus milik library dan sudah terbit.
+ * Tamu: diabaikan tanpa error (riwayat hanya untuk akun).
+ */
 export async function saveProgress(chapterId: string, pageIdx: number): Promise<void> {
-  const v = await requireViewer();
+  const v = await getViewer();
+  if (!v || v.mustChangePassword) return;
   const id = uuid.parse(chapterId);
   const page = z.number().int().min(1).max(5000).parse(pageIdx);
   const owner = await contentOwnerId();

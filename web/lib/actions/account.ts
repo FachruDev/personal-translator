@@ -44,5 +44,5 @@ export async function changePassword(_: PasswordState, form: FormData): Promise<
 
 export async function signOut(): Promise<void> {
   await auth.api.signOut({ headers: await headers() });
-  redirect("/login");
+  redirect("/");
 }

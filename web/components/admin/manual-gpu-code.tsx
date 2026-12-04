@@ -51,7 +51,7 @@ function CodeCard({
 
   return (
     <div
-      className={`mt-3 space-y-2 rounded-lg border bg-surface-2 p-3 text-sm ${tone === "accent" ? "border-accent/40" : "border-border"}`}
+      className={`mt-3 space-y-2 rounded-xl border bg-surface-2 p-3.5 text-sm ${tone === "accent" ? "border-warning/40" : "border-border"}`}
     >
       <p className="font-medium">{title}</p>
       <ol className="list-decimal space-y-0.5 pl-5 text-xs text-muted">

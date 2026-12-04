@@ -1,33 +1,49 @@
+import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 
+import { PageHeader } from "@/components/admin/page-header";
 import { SeriesForm } from "@/components/admin/series-form";
-import { SectionSkeleton, SectionTitle } from "@/components/ui/skeleton";
+import { buttonClass } from "@/components/ui/field";
+import { ExternalIcon } from "@/components/ui/icons";
+import { Card, Skeleton } from "@/components/ui/skeleton";
 import { contentOwnerId, requireOwner } from "@/lib/dal";
 import { adminSeries } from "@/lib/queries/admin";
+import { decodeSlug } from "@/lib/slug";
 
 async function Edit({ params }: { params: PageProps<"/admin/seri/[slug]">["params"] }) {
   await requireOwner();
-  const { slug } = await params;
-  const s = await adminSeries(await contentOwnerId(), decodeURIComponent(slug));
+  const slug = decodeSlug((await params).slug);
+  if (!slug) notFound();
+  const s = await adminSeries(await contentOwnerId(), slug);
   if (!s) notFound();
   return (
-    <section className="rounded-xl border border-border bg-surface p-4">
-      <SectionTitle>{s.title}</SectionTitle>
-      <SeriesForm
-        id={s.id}
+    <>
+      <PageHeader
         title={s.title}
-        synopsis={s.synopsis}
-        glossary={JSON.stringify(s.glossary, null, 2)}
-        hasCustomCover={Boolean(s.coverKey)}
+        description={`/${s.slug}`}
+        actions={
+          <Link href={`/seri/${s.slug}`} className={buttonClass("secondary")}>
+            <ExternalIcon size={16} /> Lihat di situs
+          </Link>
+        }
       />
-    </section>
+      <Card className="max-w-3xl p-5">
+        <SeriesForm
+          id={s.id}
+          title={s.title}
+          synopsis={s.synopsis}
+          glossary={JSON.stringify(s.glossary, null, 2)}
+          hasCustomCover={Boolean(s.coverKey)}
+        />
+      </Card>
+    </>
   );
 }
 
 export default function AdminSeriesEditPage({ params }: PageProps<"/admin/seri/[slug]">) {
   return (
-    <Suspense fallback={<SectionSkeleton />}>
+    <Suspense fallback={<Skeleton className="h-96" />}>
       <Edit params={params} />
     </Suspense>
   );

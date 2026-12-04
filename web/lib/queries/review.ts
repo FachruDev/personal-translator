@@ -3,7 +3,7 @@ import "server-only";
 import { sql } from "drizzle-orm";
 
 import { db } from "@/lib/db";
-import { presignGet } from "@/lib/storage";
+import { presignImage } from "@/lib/storage";
 
 /** Status chapter yang ditahan setelah collect sampai pemilik memeriksanya (engine: jobs.REVIEW_STATUS). */
 export const REVIEW_STATUS = "needs_review";
@@ -31,7 +31,7 @@ export async function reviewChapter(ownerId: string, chapterId: string): Promise
   const pages = await Promise.all(
     p.rows.map(async (r) => ({
       idx: Number(r.idx),
-      url: await presignGet(String(r.raw_key)),
+      url: await presignImage(String(r.raw_key)),
       width: r.width == null ? null : Number(r.width),
       height: r.height == null ? null : Number(r.height),
       bytes: r.bytes == null ? null : Number(r.bytes),

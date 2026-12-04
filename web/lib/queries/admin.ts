@@ -157,14 +157,30 @@ export async function adminSeries(ownerId: string, slug: string) {
     : null;
 }
 
-export async function accounts() {
+/** Akun login: pemilik dulu, lalu pembaca yang paling baru aktif. `q` = cari username/nama. */
+export async function accounts(q = "", limit = 200) {
+  const term = q.trim() ? `%${q.trim().replace(/[%_\\]/g, (m) => `\\${m}`)}%` : null;
   const r = await db.execute(sql`
-    select id, name, username, role, banned, must_change_password, created_at,
-      (select max(s.updated_at) from auth.session s where s.user_id = u.id) as last_seen
-    from auth."user" u order by role, created_at`);
-  return r.rows.map((x) => ({
-    id: String(x.id), name: String(x.name), username: String(x.username ?? ""), role: String(x.role ?? "reader"),
-    banned: Boolean(x.banned), mustChangePassword: Boolean(x.must_change_password),
-    createdAt: new Date(String(x.created_at)), lastSeen: x.last_seen ? new Date(String(x.last_seen)) : null,
-  }));
+    select id, name, username, role, banned, must_change_password, created_at, last_active_at,
+           count(*) over () as total
+    from auth."user" u
+    ${term ? sql`where u.username ilike ${term} or u.name ilike ${term}` : sql``}
+    order by (role = 'owner') desc, last_active_at desc limit ${limit}`);
+  const stats = await db.execute(sql`
+    select count(*) filter (where role = 'reader')::int as readers,
+           count(*) filter (where role = 'reader' and last_active_at > now() - interval '7 days')::int as active7,
+           count(*) filter (where role = 'reader' and created_at > now() - interval '7 days')::int as new7
+    from auth."user"`);
+  const s = stats.rows[0] ?? {};
+  return {
+    total: Number(r.rows[0]?.total ?? 0),
+    readers: Number(s.readers ?? 0),
+    active7: Number(s.active7 ?? 0),
+    new7: Number(s.new7 ?? 0),
+    list: r.rows.map((x) => ({
+      id: String(x.id), name: String(x.name), username: String(x.username ?? ""), role: String(x.role ?? "reader"),
+      banned: Boolean(x.banned), mustChangePassword: Boolean(x.must_change_password),
+      createdAt: new Date(String(x.created_at)), lastActive: new Date(String(x.last_active_at)),
+    })),
+  };
 }

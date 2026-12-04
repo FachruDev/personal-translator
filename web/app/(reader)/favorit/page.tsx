@@ -1,23 +1,43 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { Suspense } from "react";
 
 import { Empty, SeriesGrid } from "@/components/library/cards";
+import { SignInPrompt } from "@/components/library/sign-in-prompt";
+import { buttonClass } from "@/components/ui/field";
+import { HeartIcon } from "@/components/ui/icons";
 import { SectionSkeleton, SectionTitle } from "@/components/ui/skeleton";
-import { contentOwnerId, requireViewer } from "@/lib/dal";
+import { contentOwnerId, getReader } from "@/lib/dal";
 import { favoriteSeries } from "@/lib/queries/library";
 
-export const metadata: Metadata = { title: "Favorit" };
+export const metadata: Metadata = { title: "Favorit", robots: { index: false, follow: false } };
 
 async function List() {
-  const v = await requireViewer();
+  const v = await getReader();
+  if (!v) {
+    return (
+      <SignInPrompt
+        icon={<HeartIcon size={22} />}
+        title="Simpan komik favoritmu"
+        text="Masuk atau buat akun gratis untuk menandai komik dan menemukannya lagi dengan cepat."
+        next="/favorit"
+      />
+    );
+  }
   const items = await favoriteSeries(v.userId, await contentOwnerId());
-  return items.length ? <SeriesGrid items={items} /> : <Empty>Belum ada favorit. Tandai seri dari halamannya.</Empty>;
+  return items.length ? (
+    <SeriesGrid items={items} />
+  ) : (
+    <Empty action={<Link href="/pustaka" className={buttonClass("secondary")}>Jelajahi pustaka</Link>}>
+      Belum ada favorit. Tekan tombol hati di halaman komik untuk menyimpannya di sini.
+    </Empty>
+  );
 }
 
 export default function FavoritesPage() {
   return (
     <section>
-      <SectionTitle>Favorit</SectionTitle>
+      <SectionTitle as="h1">Favorit</SectionTitle>
       <Suspense fallback={<SectionSkeleton />}>
         <List />
       </Suspense>

@@ -18,6 +18,7 @@ describe("safeNext", () => {
     "/\n/evil.com",
     "/%09/evil.com".replace("%09", "\t"),
     "/login?next=/x",
+    "/daftar?next=/x",
     "/api/auth/sign-out",
     "javascript:alert(1)",
   ])("menolak %j", (input) => expect(safeNext(input)).toBe("/"));

@@ -17,6 +17,8 @@ const schema = z.object({
   // lokal: .env.local; Vercel: diambil otomatis dari domain produksi bila tidak diisi
   BETTER_AUTH_URL: z.string().url().optional(),
   PT_OWNER_EMAIL: z.string().default("owner@localhost"),
+  // Vercel Cron mengirim `Authorization: Bearer <CRON_SECRET>`; tanpa nilai ini endpoint cron menolak semua panggilan
+  CRON_SECRET: z.string().min(32).optional(),
 });
 
 export type Env = z.infer<typeof schema> & { BETTER_AUTH_URL: string };

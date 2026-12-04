@@ -18,7 +18,7 @@ export function StatusFilterBar({ active, counts }: { active: FilterKey; counts:
             aria-current={on ? "page" : undefined}
             className={`flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition ${
               on
-                ? "border-accent bg-accent text-accent-foreground"
+                ? "border-foreground bg-foreground text-background"
                 : urgent
                   ? "border-danger/50 text-danger hover:bg-danger/10"
                   : "border-border text-foreground hover:bg-surface-2"
@@ -27,7 +27,7 @@ export function StatusFilterBar({ active, counts }: { active: FilterKey; counts:
             {f.label}
             {n !== null ? (
               <span
-                className={`rounded-full px-1.5 tabular-nums ${on ? "bg-black/15" : "bg-surface-2 text-muted"}`}
+                className={`rounded-full px-1.5 tabular-nums ${on ? "bg-black/10" : "bg-surface-3 text-muted"}`}
               >
                 {n}
               </span>

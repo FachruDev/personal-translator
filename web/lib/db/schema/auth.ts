@@ -23,6 +23,8 @@ export const user = authSchema.table("user", {
   banReason: text("ban_reason"),
   banExpires: ts("ban_expires"),
   mustChangePassword: boolean("must_change_password").notNull().default(false),
+  // 0005: dasar penghapusan otomatis pembaca yang tidak aktif (lihat purge_inactive_readers)
+  lastActiveAt: ts("last_active_at").notNull().defaultNow(),
 });
 
 export const session = authSchema.table("session", {

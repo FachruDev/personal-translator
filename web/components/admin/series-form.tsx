@@ -2,7 +2,7 @@
 
 import { useActionState, useState, useTransition } from "react";
 
-import { Button, Field } from "@/components/ui/field";
+import { Button, Field, inputClass } from "@/components/ui/field";
 import { coverUploadUrl, saveSeries, setCover } from "@/lib/actions/admin-content";
 
 type Props = { id: string; title: string; synopsis: string; glossary: string; hasCustomCover: boolean };
@@ -14,17 +14,17 @@ export function SeriesForm({ id, title, synopsis, glossary, hasCustomCover }: Pr
       <input type="hidden" name="id" value={id} />
       <Field label="Judul tampilan" name="title" defaultValue={title} required />
       <label className="flex flex-col gap-1.5 text-sm">
-        <span className="text-muted">Sinopsis (kosong = pakai catatan glosarium)</span>
-        <textarea name="synopsis" rows={4} defaultValue={synopsis} className="rounded-lg border border-border bg-surface-2 px-3 py-2.5" />
+        <span className="font-medium text-muted">Sinopsis (kosong = pakai catatan glosarium)</span>
+        <textarea name="synopsis" rows={4} defaultValue={synopsis} className={inputClass} />
       </label>
       <label className="flex flex-col gap-1.5 text-sm">
-        <span className="text-muted">Glosarium (JSON: names, style, terms, notes, translate) — dipakai GLM</span>
+        <span className="font-medium text-muted">Glosarium (JSON: names, style, terms, notes, translate) — dipakai GLM</span>
         <textarea
           name="glossary"
           rows={10}
           defaultValue={glossary}
           spellCheck={false}
-          className="rounded-lg border border-border bg-surface-2 px-3 py-2.5 font-mono text-xs"
+          className={`${inputClass} font-mono !text-xs`}
         />
       </label>
       {state ? <p className={`text-sm ${state.ok ? "text-success" : "text-danger"}`}>{state.message}</p> : null}
@@ -58,7 +58,7 @@ function CoverUpload({ seriesId, hasCustomCover }: { seriesId: string; hasCustom
       <p className="text-muted">Sampul (default otomatis dari halaman pertama)</p>
       <input type="file" accept="image/webp,image/jpeg,image/png" onChange={onFile} disabled={pending} />
       {hasCustomCover ? (
-        <button type="button" className="ml-3 text-xs text-accent" onClick={() => start(async () => setMsg((await setCover(seriesId, null))?.message ?? null))}>
+        <button type="button" className="ml-3 text-xs text-accent-text hover:underline" onClick={() => start(async () => setMsg((await setCover(seriesId, null))?.message ?? null))}>
           Kembalikan ke otomatis
         </button>
       ) : null}

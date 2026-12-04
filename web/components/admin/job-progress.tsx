@@ -6,7 +6,7 @@ export function JobProgress({ job }: { job: RunningJob }) {
   const details = progressDetails(job);
   const retried = (job.progress?.retries ?? 0) > 0 || job.attempts > 1;
   return (
-    <div className="space-y-1 rounded-lg bg-surface-2 p-2">
+    <div className="space-y-1 rounded-xl bg-surface-2 p-2.5">
       <div className="flex items-center justify-between gap-2 text-xs">
         <span className="font-medium text-foreground">{progressLabel(job)}</span>
         {pct !== null ? <span className="tabular-nums text-muted">{pct}%</span> : null}
@@ -26,7 +26,7 @@ export function JobProgress({ job }: { job: RunningJob }) {
         )}
       </div>
       {details.length ? (
-        <p className={`text-xs ${retried ? "text-accent" : "text-muted"}`}>{details.join(" · ")}</p>
+        <p className={`text-xs ${retried ? "text-warning" : "text-muted"}`}>{details.join(" · ")}</p>
       ) : null}
     </div>
   );

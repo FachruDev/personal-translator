@@ -6,8 +6,9 @@ import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { env } from "./env";
 
 /**
- * Neon Object Storage (bucket privat). Gambar tidak pernah publik: web membuat URL presigned berumur pendek hanya
- * untuk pengguna yang sudah login. Unggahan besar (zip, sampul) langsung dari browser lewat URL presigned PUT.
+ * Neon Object Storage (bucket privat). Bucket tidak pernah dibuka publik: web membuat URL presigned berumur pendek
+ * hanya untuk halaman chapter yang SUDAH TERBIT (tamu boleh membaca). Unggahan besar (zip, sampul) langsung dari
+ * browser lewat URL presigned PUT (hanya pemilik).
  */
 let client: S3Client | null = null;
 
@@ -26,10 +27,34 @@ function s3(): S3Client {
   return client;
 }
 
-export const IMAGE_URL_TTL = 60 * 60; // 1 jam
+export function s3Client(): S3Client {
+  return s3();
+}
 
+export function s3Bucket(): string {
+  return env().S3_BUCKET;
+}
+
+export const IMAGE_URL_TTL = 60 * 60; // gambar: minimal 1 jam berlaku sejak halaman dibuat
+const SIGN_WINDOW = 30 * 60; // detik
+
+/** URL baca dengan masa berlaku persis `expiresIn` (kode GPU, berkas kontrol). */
 export function presignGet(key: string, expiresIn = IMAGE_URL_TTL): Promise<string> {
   return getSignedUrl(s3(), new GetObjectCommand({ Bucket: env().S3_BUCKET, Key: key }), { expiresIn });
+}
+
+/**
+ * URL gambar halaman/sampul. Waktu tanda tangan dibulatkan ke jendela 30 menit sehingga URL gambar yang sama tidak
+ * berubah selama jendela itu: browser memakai cache saat pembaca bolak-balik halaman. Masa berlaku ditambah satu
+ * jendela agar setiap URL tetap berlaku minimal IMAGE_URL_TTL sejak dibuat.
+ */
+export function presignImage(key: string): Promise<string> {
+  const now = Math.floor(Date.now() / 1000);
+  const signingDate = new Date((now - (now % SIGN_WINDOW)) * 1000);
+  return getSignedUrl(s3(), new GetObjectCommand({ Bucket: env().S3_BUCKET, Key: key }), {
+    expiresIn: IMAGE_URL_TTL + SIGN_WINDOW,
+    signingDate,
+  });
 }
 
 /** URL unggah sekali pakai; ukuran (Content-Length) ikut ditandatangani sehingga berkas yang lebih besar ditolak. */

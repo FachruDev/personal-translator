@@ -16,6 +16,9 @@ GRANT UPDATE (title, synopsis, cover_key, glossary, updated_at) ON series TO pt_
 REVOKE INSERT ON users FROM pt_web;
 GRANT INSERT (name, auth_user_id), UPDATE (name, auth_user_id) ON users TO pt_web;  -- tanpa email: email = penanda pemilik konten
 
+-- 0005: hapus otomatis pembaca tidak aktif (Vercel Cron). Hanya lewat fungsi SECURITY DEFINER yang menjaga pemilik.
+GRANT EXECUTE ON FUNCTION public.purge_inactive_readers(interval) TO pt_web;
+
 -- pt_web hanya boleh membuat job 'request' berstatus queued (engine = pemilik tabel, tidak terkena RLS)
 ALTER TABLE jobs ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS jobs_web_select ON jobs;

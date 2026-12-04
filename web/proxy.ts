@@ -2,22 +2,23 @@ import { getSessionCookie } from "better-auth/cookies";
 import { type NextRequest, NextResponse } from "next/server";
 
 /**
- * Cek OPTIMISTIS (hanya keberadaan cookie sesi) agar tamu langsung diarahkan ke /login. Pemeriksaan sesungguhnya
- * (sesi valid, akun aktif, peran) ada di lib/dal.ts pada setiap halaman dan aksi.
+ * Tamu boleh membaca tanpa akun. Proxy hanya cek OPTIMISTIS (keberadaan cookie sesi) untuk area yang wajib login,
+ * agar tamu langsung diarahkan ke /login. Pemeriksaan sesungguhnya (sesi valid, akun aktif, peran owner) tetap ada
+ * di lib/dal.ts pada setiap halaman dan Server Action — proxy bukan pagar keamanan satu-satunya.
  */
-const PUBLIC = ["/login", "/api/auth"];
+const PRIVATE = ["/admin", "/ganti-sandi"];
 
 export function proxy(req: NextRequest) {
-  const { pathname } = req.nextUrl;
-  if (PUBLIC.some((p) => pathname === p || pathname.startsWith(`${p}/`))) return NextResponse.next();
+  const { pathname, search } = req.nextUrl;
+  if (!PRIVATE.some((p) => pathname === p || pathname.startsWith(`${p}/`))) return NextResponse.next();
   if (!getSessionCookie(req)) {
     const url = new URL("/login", req.url);
-    if (pathname !== "/") url.searchParams.set("next", pathname);
+    url.searchParams.set("next", pathname + search);
     return NextResponse.redirect(url);
   }
   return NextResponse.next();
 }
 
 export const config = {
-  matcher: ["/((?!_next/static|_next/image|favicon.ico|robots.txt).*)"],
+  matcher: ["/admin/:path*", "/ganti-sandi"],
 };
