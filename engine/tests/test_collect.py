@@ -73,6 +73,20 @@ def test_mgeko_adapter_keeps_only_chapter_images():
     assert a.select_images(imgs) == [page.format(0), page.format(1)]
 
 
+def test_mgeko_adapter_accepts_new_image_server():
+    """Des 2026: chapter baru mgeko (mis. ch 129+) memakai imgsrv5.com/sv2/comic/... alih-alih cdn_mangaraw."""
+    a = adapter_for("https://www.mgeko.cc/reader/en/the-secret-of-the-partner-next-to-you-chapter-129-eng-li/")
+    page = "https://imgsrv5.com/sv2/comic/the-secret-of-the-partner-next-to-you/chapter-129/{}.jpg"
+    imgs = [{"src": "https://imp9.pubadx.one/ad?z=9650", "w": 1, "h": 1},
+            {"src": "https://www.mgeko.cc/static/img/logo_200x200.png", "w": 410, "h": 409},
+            *({"src": page.format(i), "w": 800, "h": 8000} for i in range(14)),
+            {"src": "https://imgsrv5.com/credits-mgeko.png", "w": 968, "h": 540},
+            {"src": "https://www.mgeko.cc/static/comments/reactions/like.webp", "w": 160, "h": 160}]
+    urls = a.select_images(imgs)
+    assert urls == [page.format(i) for i in range(14)]
+    assert a.check_sequence(urls) is None
+
+
 @pytest.mark.parametrize("url", URLS)
 def test_select_images_same_as_legacy(url):
     assert adapter_for(url).select_images(IMAGES) == legacy.select_page_images(IMAGES, legacy.rule_for(url))

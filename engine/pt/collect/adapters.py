@@ -25,7 +25,8 @@ def host_matches(url: str, domains: tuple[str, ...]) -> bool:
 class BaseAdapter:
     name = "base"
     domains: tuple[str, ...] = ()
-    img_must_contain: str | None = None
+    # potongan path yang wajib ada di URL gambar halaman; tuple = salah satu cukup (situs yang ganti server gambar)
+    img_must_contain: str | tuple[str, ...] | None = None
 
     def match(self, url: str) -> bool:
         return host_matches(url, self.domains)
@@ -36,14 +37,15 @@ class BaseAdapter:
     def select_images(self, images: list[dict]) -> list[str]:
         """Pilih URL gambar halaman komik dari daftar <img> (urutan DOM dipertahankan, tanpa duplikat)."""
         must = self.img_must_contain
+        musts = (must,) if isinstance(must, str) else (must or ())
         out: list[str] = []
         seen: set[str] = set()
         for img in images:
             src = img.get("src") or ""
             if not src.startswith("http") or src in seen:
                 continue
-            if must:
-                if must not in src:
+            if musts:
+                if not any(m in src for m in musts):
                     continue
             else:
                 if any(b in src.lower() for b in URL_BLOCKLIST):
@@ -68,12 +70,13 @@ class ComixAdapter(BaseAdapter):
 
 
 class MgekoAdapter(BaseAdapter):
-    """mgeko.cc: halaman di imgsrv5.com/mg1/fastcdn/cdn_mangaraw/<seri>/chapter-N/<i>.jpg. Logo situs, banner
-    "credits" dan gambar iklan (imgsrv5.com/media/...) ikut ber-ukuran besar, jadi harus disaring per path."""
+    """mgeko.cc: halaman di imgsrv5.com/mg1/fastcdn/cdn_mangaraw/<seri>/chapter-N/<i>.jpg; chapter baru (Des 2026,
+    mulai sekitar ch 129 seri ini) di imgsrv5.com/sv2/comic/<seri>/chapter-N/<i>.jpg. Logo situs, banner "credits"
+    (imgsrv5.com/credits-mgeko.png) dan gambar iklan ikut ber-ukuran besar, jadi harus disaring per path."""
 
     name = "mgeko"
     domains = ("mgeko.cc", "mgeko.com")
-    img_must_contain = "/cdn_mangaraw/"
+    img_must_contain = ("/cdn_mangaraw/", "/sv2/comic/")
 
     def check_sequence(self, urls: list[str]) -> str | None:
         nums = [m and int(m.group(1)) for m in (re.search(r"/(\d+)\.\w+(?:\?.*)?$", u) for u in urls)]
