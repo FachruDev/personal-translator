@@ -19,6 +19,13 @@ const schema = z.object({
   PT_OWNER_EMAIL: z.string().default("owner@localhost"),
   // Vercel Cron mengirim `Authorization: Bearer <CRON_SECRET>`; tanpa nilai ini endpoint cron menolak semua panggilan
   CRON_SECRET: z.string().min(32).optional(),
+  // Cloudflare Turnstile (verifikasi bot di login & daftar). Kunci situs publik (dipakai browser), kunci rahasia hanya
+  // server. Keduanya diisi bersamaan; tanpa keduanya verifikasi mati (mis. lingkungan uji tanpa internet).
+  NEXT_PUBLIC_TURNSTILE_SITE_KEY: z.string().min(10).optional(),
+  TURNSTILE_SECRET_KEY: z.string().min(10).optional(),
+}).refine((e) => Boolean(e.NEXT_PUBLIC_TURNSTILE_SITE_KEY) === Boolean(e.TURNSTILE_SECRET_KEY), {
+  message: "NEXT_PUBLIC_TURNSTILE_SITE_KEY dan TURNSTILE_SECRET_KEY harus diisi bersamaan",
+  path: ["TURNSTILE_SECRET_KEY"],
 });
 
 export type Env = z.infer<typeof schema> & { BETTER_AUTH_URL: string };

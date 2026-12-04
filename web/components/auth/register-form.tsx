@@ -9,11 +9,16 @@ import { authClient } from "@/lib/auth-client";
 import { safeNext } from "@/lib/safe-redirect";
 import { INACTIVE_DAYS } from "@/lib/site";
 
+import { captchaHeaders, captchaMessage, Turnstile, TURNSTILE_SITE_KEY } from "./turnstile";
+
 const USERNAME_RE = /^[a-z0-9_.]{3,30}$/;
 
 /** Pesan ramah untuk kode galat Better Auth (tanpa membocorkan detail server). */
 function message(err: { status?: number; code?: string; message?: string }): string {
   if (err.status === 429) return "Terlalu banyak pendaftaran dari jaringan ini. Coba lagi nanti.";
+  const captcha = captchaMessage(err.code);
+  if (captcha) return captcha;
+  if (err.status && err.status >= 500) return "Layanan sedang bermasalah. Coba lagi sebentar.";
   switch (err.code) {
     case "USERNAME_IS_ALREADY_TAKEN":
     case "USER_ALREADY_EXISTS":
@@ -38,6 +43,9 @@ export function RegisterForm() {
   const next = safeNext(params.get("next"));
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+  const [token, setToken] = useState<string | null>(null);
+  const [resetSignal, setResetSignal] = useState(0);
+  const needsToken = Boolean(TURNSTILE_SITE_KEY) && !token;
 
   async function onSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -59,9 +67,10 @@ export function RegisterForm() {
       password,
       rememberMe: form.get("remember") === "on",
     } as Parameters<typeof authClient.signUp.email>[0];
-    const { error: err } = await authClient.signUp.email(body);
+    const { error: err } = await authClient.signUp.email(body, { headers: captchaHeaders(token) });
     if (err) {
       setPending(false);
+      setResetSignal((n) => n + 1); // token Turnstile sekali pakai
       setError(message(err));
       return;
     }
@@ -88,9 +97,10 @@ export function RegisterForm() {
         <Field label="Kata sandi" name="password" type="password" autoComplete="new-password" minLength={8} maxLength={128} required />
         <Field label="Ulangi kata sandi" name="confirm" type="password" autoComplete="new-password" required />
         <Checkbox name="remember" defaultChecked label="Ingat saya" hint="Tetap masuk di perangkat ini hingga 60 hari." />
+        <Turnstile action="daftar" onToken={setToken} onError={setError} resetSignal={resetSignal} />
         <ErrorText>{error}</ErrorText>
-        <Button type="submit" size="lg" pending={pending}>
-          Buat akun
+        <Button type="submit" size="lg" pending={pending} disabled={needsToken}>
+          {needsToken ? "Menunggu verifikasi…" : "Buat akun"}
         </Button>
         <p className="text-xs leading-relaxed text-subtle">
           Akun yang tidak dipakai masuk selama {INACTIVE_DAYS / 30} bulan dihapus otomatis beserta favorit dan riwayatnya.

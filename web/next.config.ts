@@ -4,7 +4,9 @@ import type { NextConfig } from "next";
  * Header keamanan (audit web M2). CSP statis (tanpa nonce) agar shell halaman tetap bisa di-prerender:
  * gambar & unggahan hanya ke endpoint storage Neon; halaman tidak boleh dibingkai situs lain.
  * Next butuh skrip inline untuk hidrasi, jadi script-src memakai 'unsafe-inline' (+ 'unsafe-eval' di dev).
+ * Cloudflare Turnstile (verifikasi bot di login & daftar) butuh skrip + iframe dari challenges.cloudflare.com saja.
  */
+const TURNSTILE = "https://challenges.cloudflare.com";
 const storageOrigin = (() => {
   try {
     return new URL(process.env.S3_ENDPOINT ?? "").origin;
@@ -16,10 +18,11 @@ const isDev = process.env.NODE_ENV !== "production";
 
 const csp = [
   "default-src 'self'",
-  `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ""}`,
+  `script-src 'self' 'unsafe-inline' ${TURNSTILE}${isDev ? " 'unsafe-eval'" : ""}`,
   "style-src 'self' 'unsafe-inline'",
   `img-src 'self' data: blob: ${storageOrigin}`.trim(),
-  `connect-src 'self' ${storageOrigin}${isDev ? " ws:" : ""}`.trim(),
+  `connect-src 'self' ${TURNSTILE} ${storageOrigin}${isDev ? " ws:" : ""}`.trim(),
+  `frame-src ${TURNSTILE}`,
   "font-src 'self' data:",
   "object-src 'none'",
   "base-uri 'self'",

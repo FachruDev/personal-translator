@@ -4,7 +4,7 @@ import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { APIError } from "better-auth/api";
 import { nextCookies } from "better-auth/next-js";
-import { admin, username } from "better-auth/plugins";
+import { admin, captcha, username } from "better-auth/plugins";
 import { adminAc, userAc } from "better-auth/plugins/admin/access";
 import { eq } from "drizzle-orm";
 
@@ -19,6 +19,7 @@ import { SITE_NAME } from "./site";
  * - Pendaftaran publik hanya membuat akun `reader` (peran & email tidak bisa diisi dari luar, lihat hook di bawah).
  * - Login dengan username + kata sandi (tanpa email/SMTP). Email diisi placeholder `<username>@users.local`.
  * - "Ingat saya": sesi 60 hari; tanpa centang: cookie sesi browser (sesi DB 1 hari).
+ * - Login & daftar dilindungi Cloudflare Turnstile (bila kuncinya diisi) + batas percobaan per IP.
  * - Batas percobaan disimpan di database (tetap berlaku di Vercel yang punya banyak instance).
  */
 const SESSION_DAYS = 60;
@@ -31,6 +32,28 @@ const RESERVED = new Set([
 
 export function placeholderEmail(uname: string): string {
   return `${uname.toLowerCase()}@users.local`;
+}
+
+/**
+ * Cloudflare Turnstile: setiap permintaan HTTP ke endpoint login & daftar wajib membawa token `x-captcha-response`
+ * yang diverifikasi ke Cloudflare (siteverify, dengan IP klien) SEBELUM kata sandi diperiksa / akun dibuat.
+ * Di produksi token juga harus diterbitkan untuk hostname situs ini (token dari situs lain ditolak).
+ * Panggilan internal `auth.api.*` dari server tidak lewat HTTP sehingga tidak terkena.
+ */
+// Bertipe tuple kosong: captcha tidak menambah field/endpoint, dan spread bersyarat biasa membuat TypeScript
+// kehilangan tipe plugin lain (mis. `banned` dari plugin admin).
+function turnstile(): [] {
+  const secretKey = env().TURNSTILE_SECRET_KEY;
+  if (!secretKey) return [];
+  const production = process.env.NODE_ENV === "production";
+  return [
+    captcha({
+      provider: "cloudflare-turnstile",
+      secretKey,
+      endpoints: ["/sign-in/username", "/sign-up/email"],
+      allowedHostnames: production ? [new URL(env().BETTER_AUTH_URL).hostname] : undefined,
+    }),
+  ] as unknown as [];
 }
 
 async function touchLastActive(userId: unknown): Promise<void> {
@@ -96,7 +119,6 @@ export const auth = betterAuth({
       "/sign-in/username": { window: 60, max: 5 },
       "/sign-up/email": { window: 60 * 60, max: 5 }, // per IP per jam: cegah pembuatan akun massal
       "/change-password": { window: 60, max: 5 },
-      "/is-username-available": { window: 60, max: 20 },
     },
   },
   advanced: {
@@ -129,8 +151,10 @@ export const auth = betterAuth({
     "/reset-password",
     "/send-verification-email",
     "/verify-email",
+    "/is-username-available", // tidak dipakai UI; ditutup agar tidak jadi alat menebak username
   ],
   plugins: [
+    ...turnstile(), // paling awal: tolak bot sebelum plugin lain bekerja
     username(),
     admin({
       roles: { owner: adminAc, reader: userAc }, // owner = pengelola, reader = pembaca
