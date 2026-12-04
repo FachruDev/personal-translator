@@ -14,7 +14,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import config, db, jobs
+from . import config, db, jobs, singleton
 from .detect import batch as gpu
 from .pipeline import collect_stage, context, publish_stage, request_stage, translate_stage
 from .signals import stop_file, wake, wake_file  # noqa: F401  (diekspor ulang)
@@ -211,6 +211,8 @@ class Worker:
         self._last_batch_poll = 0.0
         self._last_beat = 0.0
         self._last_requeue = time.time()  # saat mulai sudah dilakukan di run()
+        self.started = singleton.now_iso()  # dibandingkan dengan worker lain (yang belakangan menyala mengalah)
+        self._yield_to: str | None = None
         self._remote_key: str | None = None
         self._remote_seen = None
         self._stop = threading.Event()
@@ -296,10 +298,10 @@ class Worker:
             return
         self._last_beat = time.time()
         try:
-            self.conn.execute(
-                """INSERT INTO worker_heartbeat (worker, info) VALUES (%s, %s::jsonb)
-                   ON CONFLICT (worker) DO UPDATE SET seen_at = now(), info = EXCLUDED.info""",
-                (jobs.WORKER_ID, '{"version": "%s"}' % __import__("pt").__version__))
+            singleton.beat(self.conn, self.started, __import__("pt").__version__)
+            other = singleton.should_yield(self.conn, self.started)
+            if other:  # dua worker hidup bersamaan: yang menyala belakangan (worker ini) mengalah
+                self._yield_to = other["worker"]
         except Exception:  # noqa: BLE001
             pass
 
@@ -353,6 +355,14 @@ class Worker:
         stop_file().unlink(missing_ok=True)
         self.st = Storage.from_settings()
         self.conn = db.LiveConn()
+        try:
+            alive = singleton.others(self.conn)
+        except Exception:  # noqa: BLE001  (tabel belum ada / DB sesaat tak terjangkau: andalkan kunci berkas)
+            alive = []
+        if alive:
+            self.log(f"Worker lain masih hidup ({alive[0]['worker']}); worker ini tidak dijalankan.")
+            self.conn.close()
+            return 3
         n = jobs.requeue_expired(self.conn)
         try:
             self._remote_key = remote_wake_key(db.owner_id(self.conn))
@@ -371,6 +381,11 @@ class Worker:
                 if stop_file().exists():
                     stop_file().unlink(missing_ok=True)
                     self.log("diminta berhenti; job yang sedang berjalan dikembalikan ke antrean")
+                    self._release_own()
+                    return 0
+                if self._yield_to:
+                    self.log(f"worker lain ({self._yield_to}) lebih dulu berjalan; worker ini berhenti, "
+                             "job yang sedang berjalan dikembalikan ke antrean")
                     self._release_own()
                     return 0
                 try:
@@ -398,6 +413,10 @@ class Worker:
         finally:
             self._stop.set()
             self.pool.shutdown(wait=False, cancel_futures=True)
+            try:  # berhenti dengan rapi: hapus heartbeat agar worker berikutnya langsung boleh menyala
+                singleton.forget(self.conn)
+            except Exception:  # noqa: BLE001
+                pass
         return 0
 
     def _reconnect(self) -> None:
