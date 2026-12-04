@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { Suspense } from "react";
 
 import { Reader } from "@/components/reader/reader";
-import { contentOwnerId, getReader } from "@/lib/dal";
+import { canSeePrivate, contentOwnerId, getReader } from "@/lib/dal";
 import { readerChapter, seriesMeta } from "@/lib/queries/series";
 import { SITE_NAME } from "@/lib/site";
 import { decodeSlug } from "@/lib/slug";
@@ -31,7 +31,7 @@ async function Chapter({ params }: { params: PageProps<"/baca/[slug]/[nomor]">["
   const slug = decodeSlug(raw);
   if (!slug) notFound();
   const v = await getReader();
-  const ch = await readerChapter(await contentOwnerId(), v?.userId ?? null, slug, nomor);
+  const ch = await readerChapter(await contentOwnerId(), v?.userId ?? null, slug, nomor, await canSeePrivate());
   if (!ch) notFound();
   // URL presigned berumur pendek, hanya untuk chapter yang sudah terbit (bucket tetap privat)
   const pages = await Promise.all(

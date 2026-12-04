@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import {
+  boolean,
   integer,
   jsonb,
   numeric,
@@ -33,6 +34,8 @@ export const series = pgTable("series", {
   coverKey: text("cover_key"),
   synopsis: text("synopsis"),
   glossary: jsonb("glossary").$type<Glossary>().notNull(),
+  /** Seri privat: hanya pemilik yang bisa melihat di web (migrasi 0006). */
+  isPrivate: boolean("is_private").notNull().default(false),
   createdAt: ts("created_at").notNull(),
   updatedAt: ts("updated_at").notNull(),
 });

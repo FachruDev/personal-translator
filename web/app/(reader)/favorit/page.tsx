@@ -7,7 +7,7 @@ import { SignInPrompt } from "@/components/library/sign-in-prompt";
 import { buttonClass } from "@/components/ui/field";
 import { HeartIcon } from "@/components/ui/icons";
 import { SectionSkeleton, SectionTitle } from "@/components/ui/skeleton";
-import { contentOwnerId, getReader } from "@/lib/dal";
+import { canSeePrivate, contentOwnerId, getReader } from "@/lib/dal";
 import { favoriteSeries } from "@/lib/queries/library";
 
 export const metadata: Metadata = { title: "Favorit", robots: { index: false, follow: false } };
@@ -24,7 +24,7 @@ async function List() {
       />
     );
   }
-  const items = await favoriteSeries(v.userId, await contentOwnerId());
+  const items = await favoriteSeries(v.userId, await contentOwnerId(), await canSeePrivate());
   return items.length ? (
     <SeriesGrid items={items} />
   ) : (

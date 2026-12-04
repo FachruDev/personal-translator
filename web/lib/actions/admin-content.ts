@@ -29,6 +29,8 @@ const seriesSchema = z.object({
   title: z.string().trim().min(1).max(200),
   synopsis: z.string().trim().max(4000),
   glossary: z.string().max(20000),
+  /** Checkbox "Privat": hanya terkirim bila dicentang. */
+  isPrivate: z.literal("on").optional(),
 });
 
 export async function saveSeries(_: ActionState, form: FormData): Promise<ActionState> {
@@ -44,7 +46,13 @@ export async function saveSeries(_: ActionState, form: FormData): Promise<Action
   const owner = await contentOwnerId();
   const res = await db
     .update(series)
-    .set({ title: p.data.title, synopsis: p.data.synopsis || null, glossary, updatedAt: new Date() })
+    .set({
+      title: p.data.title,
+      synopsis: p.data.synopsis || null,
+      glossary,
+      isPrivate: p.data.isPrivate === "on",
+      updatedAt: new Date(),
+    })
     .where(and(eq(series.id, p.data.id), eq(series.ownerId, owner)))
     .returning({ id: series.id });
   if (!res[0]) return { ok: false, message: "Seri tidak ditemukan." };

@@ -12,7 +12,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA auth TO pt_web;
 GRANT INSERT, DELETE ON favorites TO pt_web;
 GRANT INSERT, UPDATE ON reading_progress TO pt_web;
 GRANT INSERT (owner_id, kind, payload) ON jobs TO pt_web;
-GRANT UPDATE (title, synopsis, cover_key, glossary, updated_at) ON series TO pt_web;
+GRANT UPDATE (title, synopsis, cover_key, glossary, is_private, updated_at) ON series TO pt_web;  -- is_private: 0006
 REVOKE INSERT ON users FROM pt_web;
 GRANT INSERT (name, auth_user_id), UPDATE (name, auth_user_id) ON users TO pt_web;  -- tanpa email: email = penanda pemilik konten
 

@@ -85,3 +85,6 @@ export const contentOwnerId = cache(async (): Promise<string> => {
   if (!row[0]) throw new Error("Pemilik konten belum ada (jalankan `pt init` di engine).");
   return row[0].id;
 });
+
+/** Boleh melihat seri privat (series.is_private)? Hanya pemilik; tamu & pembaca tidak. */
+export const canSeePrivate = cache(async (): Promise<boolean> => (await getViewer())?.role === "owner");

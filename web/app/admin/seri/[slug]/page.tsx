@@ -35,6 +35,7 @@ async function Edit({ params }: { params: PageProps<"/admin/seri/[slug]">["param
           synopsis={s.synopsis}
           glossary={JSON.stringify(s.glossary, null, 2)}
           hasCustomCover={Boolean(s.coverKey)}
+          isPrivate={s.isPrivate}
         />
       </Card>
     </>

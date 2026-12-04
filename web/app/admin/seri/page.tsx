@@ -33,6 +33,9 @@ async function List() {
                 /{s.slug} · {s.chapters} chapter
               </p>
             </div>
+            {s.isPrivate ? (
+              <span className="shrink-0 rounded-full bg-danger/15 px-2 py-0.5 text-[11px] font-medium text-danger">privat</span>
+            ) : null}
             <div className="hidden gap-1.5 sm:flex">
               <Tag on={s.hasSynopsis}>sinopsis</Tag>
               <Tag on={s.hasCover}>sampul kustom</Tag>

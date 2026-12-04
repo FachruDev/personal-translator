@@ -7,13 +7,13 @@ import { Hero } from "@/components/library/hero";
 import { buttonClass } from "@/components/ui/field";
 import { ChevronRightIcon, HeartIcon } from "@/components/ui/icons";
 import { ListSkeleton, SectionTitle, Skeleton } from "@/components/ui/skeleton";
-import { contentOwnerId, getReader } from "@/lib/dal";
+import { canSeePrivate, contentOwnerId, getReader } from "@/lib/dal";
 import { latestUpdates, recentProgress } from "@/lib/queries/library";
 
 async function Continue() {
   const v = await getReader();
   if (!v) return <GuestInvite />;
-  const items = await recentProgress(v.userId, await contentOwnerId());
+  const items = await recentProgress(v.userId, await contentOwnerId(), 8, await canSeePrivate());
   if (items.length === 0) return null;
   return (
     <section>
@@ -48,7 +48,7 @@ function GuestInvite() {
 // permintaan (bukan hasil build), karena chapter terbit kapan saja dari worker.
 const updates = cache(async () => {
   await connection();
-  return latestUpdates(await contentOwnerId(), 19);
+  return latestUpdates(await contentOwnerId(), 19, await canSeePrivate());
 });
 
 async function Featured() {

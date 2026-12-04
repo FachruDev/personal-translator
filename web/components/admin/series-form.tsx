@@ -2,17 +2,31 @@
 
 import { useActionState, useState, useTransition } from "react";
 
-import { Button, Field, inputClass } from "@/components/ui/field";
+import { Button, Checkbox, Field, inputClass } from "@/components/ui/field";
 import { coverUploadUrl, saveSeries, setCover } from "@/lib/actions/admin-content";
 
-type Props = { id: string; title: string; synopsis: string; glossary: string; hasCustomCover: boolean };
+type Props = {
+  id: string;
+  title: string;
+  synopsis: string;
+  glossary: string;
+  hasCustomCover: boolean;
+  isPrivate: boolean;
+};
 
-export function SeriesForm({ id, title, synopsis, glossary, hasCustomCover }: Props) {
+export function SeriesForm({ id, title, synopsis, glossary, hasCustomCover, isPrivate }: Props) {
   const [state, action, pending] = useActionState(saveSeries, null);
   return (
     <form action={action} className="space-y-3">
       <input type="hidden" name="id" value={id} />
       <Field label="Judul tampilan" name="title" defaultValue={title} required />
+      <Checkbox
+        name="isPrivate"
+        value="on"
+        defaultChecked={isPrivate}
+        label="Privat — hanya saya yang bisa melihat"
+        hint="Tidak tampil untuk tamu & pembaca: beranda, pustaka, pencarian, sitemap, dan tautan langsung (404)."
+      />
       <label className="flex flex-col gap-1.5 text-sm">
         <span className="font-medium text-muted">Sinopsis (kosong = pakai catatan glosarium)</span>
         <textarea name="synopsis" rows={4} defaultValue={synopsis} className={inputClass} />

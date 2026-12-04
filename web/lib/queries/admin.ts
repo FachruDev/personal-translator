@@ -137,23 +137,24 @@ export async function costSummary(ownerId: string) {
 
 export async function adminSeriesList(ownerId: string) {
   const r = await db.execute(sql`
-    select s.id, s.slug, s.title, s.synopsis is not null as has_synopsis, s.cover_key is not null as has_cover,
+    select s.id, s.slug, s.title, s.synopsis is not null as has_synopsis, s.cover_key is not null as has_cover, s.is_private,
            count(c.id)::int as chapters
     from series s left join chapters c on c.series_id = s.id
     where s.owner_id = ${ownerId} group by s.id order by s.title`);
   return r.rows.map((x) => ({
     id: String(x.id), slug: String(x.slug), title: String(x.title), chapters: Number(x.chapters),
-    hasSynopsis: Boolean(x.has_synopsis), hasCover: Boolean(x.has_cover),
+    hasSynopsis: Boolean(x.has_synopsis), hasCover: Boolean(x.has_cover), isPrivate: Boolean(x.is_private),
   }));
 }
 
 export async function adminSeries(ownerId: string, slug: string) {
   const r = await db.execute(sql`
-    select id, slug, title, synopsis, cover_key, glossary from series where owner_id = ${ownerId} and slug = ${slug}`);
+    select id, slug, title, synopsis, cover_key, glossary, is_private from series where owner_id = ${ownerId} and slug = ${slug}`);
   const x = r.rows[0];
   return x
     ? { id: String(x.id), slug: String(x.slug), title: String(x.title), synopsis: (x.synopsis as string | null) ?? "",
-        coverKey: (x.cover_key as string | null) ?? null, glossary: (x.glossary ?? {}) as Record<string, unknown> }
+        coverKey: (x.cover_key as string | null) ?? null, glossary: (x.glossary ?? {}) as Record<string, unknown>,
+        isPrivate: Boolean(x.is_private) }
     : null;
 }
 

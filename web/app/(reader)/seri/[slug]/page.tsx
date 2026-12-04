@@ -10,7 +10,7 @@ import { FavoriteButton } from "@/components/library/favorite-button";
 import { buttonClass } from "@/components/ui/field";
 import { CheckIcon, PlayIcon } from "@/components/ui/icons";
 import { Skeleton } from "@/components/ui/skeleton";
-import { contentOwnerId, getReader } from "@/lib/dal";
+import { canSeePrivate, contentOwnerId, getReader } from "@/lib/dal";
 import { seriesDetail, seriesMeta } from "@/lib/queries/series";
 import { SITE_NAME } from "@/lib/site";
 import { decodeSlug } from "@/lib/slug";
@@ -40,7 +40,7 @@ async function Detail({ params }: { params: PageProps<"/seri/[slug]">["params"] 
   const slug = decodeSlug((await params).slug);
   if (!slug) notFound();
   const v = await getReader();
-  const s = await seriesDetail(await contentOwnerId(), v?.userId ?? null, slug);
+  const s = await seriesDetail(await contentOwnerId(), v?.userId ?? null, slug, await canSeePrivate());
   if (!s) notFound();
   const first = s.chapters.at(-1);
   const latest = s.chapters[0];

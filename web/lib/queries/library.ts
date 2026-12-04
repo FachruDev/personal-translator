@@ -4,8 +4,11 @@ import { sql } from "drizzle-orm";
 
 import { db } from "@/lib/db";
 
+import { visibleSeries } from "./visibility";
+
 /**
  * Kueri area baca. Semua dibatasi ke library pemilik konten (`ownerId`) dan hanya chapter `published`.
+ * `showPrivate` (dari `canSeePrivate()`) membuka seri privat untuk pemilik; default menutup.
  * SQL ditulis eksplisit agar mudah dibaca dan memakai indeks yang ada.
  */
 export type SeriesCard = {
@@ -24,14 +27,19 @@ const coverExpr = sql`coalesce(s.cover_key, (
 
 export type SeriesSort = "terbaru" | "judul";
 
-export async function listSeries(ownerId: string, q?: string, sort: SeriesSort = "terbaru"): Promise<SeriesCard[]> {
+export async function listSeries(
+  ownerId: string,
+  q?: string,
+  sort: SeriesSort = "terbaru",
+  showPrivate = false,
+): Promise<SeriesCard[]> {
   const term = q?.trim() ? `%${q.trim().replace(/[%_\\]/g, (m) => `\\${m}`)}%` : null;
   const rows = await db.execute(sql`
     select s.id, s.slug, s.title, ${coverExpr} as cover_key,
            count(c.id) filter (where c.status = 'published')::int as chapter_count,
            max(c.published_at) as last_published_at
     from series s left join chapters c on c.series_id = s.id
-    where s.owner_id = ${ownerId} ${term ? sql`and s.title ilike ${term}` : sql``}
+    where s.owner_id = ${ownerId} ${visibleSeries(showPrivate)} ${term ? sql`and s.title ilike ${term}` : sql``}
     group by s.id
     having count(c.id) filter (where c.status = 'published') > 0
     order by ${sort === "judul" ? sql`s.title` : sql`max(c.published_at) desc nulls last, s.title`}`);
@@ -55,23 +63,28 @@ export type ChapterItem = {
   coverKey: string | null;
 };
 
-export async function latestChapters(ownerId: string, limit = 12): Promise<ChapterItem[]> {
+export async function latestChapters(ownerId: string, limit = 12, showPrivate = false): Promise<ChapterItem[]> {
   const rows = await db.execute(sql`
     select c.id, s.slug, s.title, c.number::text as number, c.published_at, c.page_count, ${coverExpr} as cover_key
     from chapters c join series s on s.id = c.series_id
-    where s.owner_id = ${ownerId} and c.status = 'published'
+    where s.owner_id = ${ownerId} and c.status = 'published' ${visibleSeries(showPrivate)}
     order by c.published_at desc nulls last limit ${limit}`);
   return rows.rows.map(toChapterItem);
 }
 
 export type ProgressItem = ChapterItem & { pageIdx: number; updatedAt: Date };
 
-export async function recentProgress(userId: string, ownerId: string, limit = 8): Promise<ProgressItem[]> {
+export async function recentProgress(
+  userId: string,
+  ownerId: string,
+  limit = 8,
+  showPrivate = false,
+): Promise<ProgressItem[]> {
   const rows = await db.execute(sql`
     select c.id, s.slug, s.title, c.number::text as number, c.published_at, c.page_count, ${coverExpr} as cover_key,
            rp.page_idx, rp.updated_at
     from reading_progress rp join chapters c on c.id = rp.chapter_id join series s on s.id = c.series_id
-    where rp.owner_id = ${userId} and s.owner_id = ${ownerId} and c.status = 'published'
+    where rp.owner_id = ${userId} and s.owner_id = ${ownerId} and c.status = 'published' ${visibleSeries(showPrivate)}
     order by rp.updated_at desc limit ${limit}`);
   return rows.rows.map((r) => ({
     ...toChapterItem(r),
@@ -98,7 +111,7 @@ export type SeriesUpdate = SeriesCard & {
 };
 
 /** Beranda: seri diurutkan dari update terbaru, masing-masing dengan maks. 3 chapter terbaru. */
-export async function latestUpdates(ownerId: string, limit = 18): Promise<SeriesUpdate[]> {
+export async function latestUpdates(ownerId: string, limit = 18, showPrivate = false): Promise<SeriesUpdate[]> {
   const rows = await db.execute(sql`
     select s.id, s.slug, s.title, ${coverExpr} as cover_key, coalesce(s.synopsis, s.glossary->>'notes') as synopsis,
            agg.chapter_count, agg.last_published_at, latest.items
@@ -113,7 +126,7 @@ export async function latestUpdates(ownerId: string, limit = 18): Promise<Series
       from (select c.id, c.number, c.published_at from chapters c
             where c.series_id = s.id and c.status = 'published' order by c.number desc limit 3) x
     ) latest
-    where s.owner_id = ${ownerId}
+    where s.owner_id = ${ownerId} ${visibleSeries(showPrivate)}
     order by agg.last_published_at desc nulls last, s.title
     limit ${limit}`);
   return rows.rows.map((r) => ({
@@ -132,8 +145,8 @@ export async function latestUpdates(ownerId: string, limit = 18): Promise<Series
   }));
 }
 
-export async function favoriteSeries(userId: string, ownerId: string): Promise<SeriesCard[]> {
-  const all = await listSeries(ownerId);
+export async function favoriteSeries(userId: string, ownerId: string, showPrivate = false): Promise<SeriesCard[]> {
+  const all = await listSeries(ownerId, undefined, "terbaru", showPrivate);
   const fav = await db.execute(sql`select series_id from favorites where user_id = ${userId}`);
   const ids = new Set(fav.rows.map((r) => String(r.series_id)));
   return all.filter((s) => ids.has(s.id));

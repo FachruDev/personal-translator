@@ -8,7 +8,7 @@ import { SignInPrompt } from "@/components/library/sign-in-prompt";
 import { buttonClass } from "@/components/ui/field";
 import { ChevronRightIcon, HistoryIcon } from "@/components/ui/icons";
 import { ListSkeleton, SectionTitle } from "@/components/ui/skeleton";
-import { contentOwnerId, getReader } from "@/lib/dal";
+import { canSeePrivate, contentOwnerId, getReader } from "@/lib/dal";
 import { recentProgress } from "@/lib/queries/library";
 
 export const metadata: Metadata = { title: "Riwayat baca", robots: { index: false, follow: false } };
@@ -25,7 +25,7 @@ async function List() {
       />
     );
   }
-  const items = await recentProgress(v.userId, await contentOwnerId(), 50);
+  const items = await recentProgress(v.userId, await contentOwnerId(), 50, await canSeePrivate());
   if (!items.length) {
     return (
       <Empty action={<Link href="/" className={buttonClass("secondary")}>Mulai membaca</Link>}>

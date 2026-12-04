@@ -6,7 +6,7 @@ import { Empty, SeriesGrid } from "@/components/library/cards";
 import { inputClass } from "@/components/ui/field";
 import { SearchIcon } from "@/components/ui/icons";
 import { SectionSkeleton, SectionTitle } from "@/components/ui/skeleton";
-import { contentOwnerId } from "@/lib/dal";
+import { canSeePrivate, contentOwnerId } from "@/lib/dal";
 import { listSeries, type SeriesSort } from "@/lib/queries/library";
 
 export const metadata: Metadata = {
@@ -28,7 +28,7 @@ async function Results({ searchParams }: { searchParams: PageProps<"/pustaka">["
   const sp = await searchParams;
   const q = first(sp.q).slice(0, 100).trim();
   const sort: SeriesSort = first(sp.urut) === "judul" ? "judul" : "terbaru";
-  const items = await listSeries(await contentOwnerId(), q, sort);
+  const items = await listSeries(await contentOwnerId(), q, sort, await canSeePrivate());
   const href = (s: SeriesSort) => {
     const p = new URLSearchParams();
     if (q) p.set("q", q);
