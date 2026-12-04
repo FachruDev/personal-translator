@@ -41,6 +41,14 @@ const PRIVATE_PATHS = [
   "/riwayat",
 ];
 
+/**
+ * Domain lama Vercel dialihkan permanen ke domain utama (login & Turnstile hanya sah di domain utama).
+ * Dilakukan di sini, bukan di pengaturan domain Vercel, agar /api/cron/ tetap terlayani: Vercel memanggil cron
+ * lewat URL *.vercel.app dan cron tidak mengikuti redirect.
+ */
+const CANONICAL_HOST = "ryuartcomic.ryuartistry.com";
+const LEGACY_HOST = "personal-translator.vercel.app";
+
 const nextConfig: NextConfig = {
   cacheComponents: true,
   partialPrefetching: true,
@@ -52,6 +60,16 @@ const nextConfig: NextConfig = {
         as: "*.css",
       },
     },
+  },
+  async redirects() {
+    return [
+      {
+        source: "/:path((?!api/cron/).*)",
+        has: [{ type: "host", value: LEGACY_HOST }],
+        destination: `https://${CANONICAL_HOST}/:path`,
+        permanent: true,
+      },
+    ];
   },
   async headers() {
     return [
