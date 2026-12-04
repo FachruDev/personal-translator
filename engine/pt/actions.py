@@ -34,17 +34,33 @@ def add_urls(urls: list[str], series: str | None = None, chapter: str | None = N
              reasoning: str | None = None, gpu: str | None = None, review: bool | None = None) -> list[dict]:
     if (series or chapter) and len(urls) > 1:
         raise ValueError("series/chapter hanya boleh untuk satu URL")
+    import psycopg
+
     out = []
     conn = db.connect()
     try:
         for u in urls:
-            try:
-                r = intake.add_url(conn, u, series, chapter, force=force)
-                if r.get("chapter_id"):
-                    _apply_options(conn, r["chapter_id"], reasoning, gpu, review)
-                out.append(r)
-            except Exception as e:  # noqa: BLE001  (satu URL salah tidak menghentikan yang lain)
-                out.append({"url": u, "error": _err(e)})
+            for attempt in (1, 2):
+                try:
+                    r = intake.add_url(conn, u, series, chapter, force=force)
+                    if r.get("chapter_id"):
+                        _apply_options(conn, r["chapter_id"], reasoning, gpu, review)
+                    out.append(r)
+                    break
+                except psycopg.OperationalError as e:
+                    # Koneksi DB putus di tengah daftar (mis. Neon baru bangun): sambung ulang lalu coba URL ini
+                    # sekali lagi. Dulu koneksi mati dipakai terus sehingga semua URL sisanya ikut gagal
+                    # (4 Des: 39 dari 41 link).
+                    try:
+                        conn.close()
+                    except Exception:  # noqa: BLE001
+                        pass
+                    conn = db.connect()
+                    if attempt == 2:
+                        out.append({"url": u, "error": _err(e)})
+                except Exception as e:  # noqa: BLE001  (satu URL salah tidak menghentikan yang lain)
+                    out.append({"url": u, "error": _err(e)})
+                    break
     finally:
         conn.close()
     wake()
