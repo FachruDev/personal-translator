@@ -51,7 +51,10 @@ class LiveConn:
     diam, koneksi diuji dengan SELECT 1 dan diganti bila putus. API-nya sama dengan psycopg.Connection untuk
     `execute`, `cursor`, dan `transaction` (yang dipakai engine)."""
 
-    def __init__(self, max_idle_s: float = 45.0):
+    # 4 Des 2026: Neon juga menutup koneksi yang baru diam 15-45 dtk (selama satu permintaan GLM), lalu simpan
+    # hasil di dalam transaksi gagal "server closed the connection unexpectedly" (ch 1 & 3 gagal 2x). Uji koneksi
+    # sebelum dipakai bila diam > 8 dtk: SELECT 1 hanya puluhan milidetik, jauh lebih murah dari job yang diulang.
+    def __init__(self, max_idle_s: float = 8.0):
         self.max_idle_s = max_idle_s
         self._c: psycopg.Connection | None = None
         self._last = 0.0
