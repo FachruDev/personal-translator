@@ -89,6 +89,16 @@ class MgekoAdapter(BaseAdapter):
         return None
 
 
+class ComizyAdapter(BaseAdapter):
+    """comizy.io: halaman chapter berupa strip panjang (±690x14000) di x<N>.cmzcdn.org/e/<id>.webp. Di bawah reader
+    ada sampul seri lain (rx.comizy.io/covers/...) yang ikut ber-ukuran besar, jadi disaring per host gambar.
+    Nama berkas berupa kode acak, jadi urutan tidak bisa diperiksa (dipakai urutan DOM, sama dengan reader)."""
+
+    name = "comizy"
+    domains = ("comizy.io",)
+    img_must_contain = ".cmzcdn.org/"
+
+
 class GenericAdapter(BaseAdapter):
     name = "generic"
 
@@ -96,7 +106,7 @@ class GenericAdapter(BaseAdapter):
         return True
 
 
-ADAPTERS: list[BaseAdapter] = [ComixAdapter(), MgekoAdapter()]
+ADAPTERS: list[BaseAdapter] = [ComixAdapter(), MgekoAdapter(), ComizyAdapter()]
 GENERIC = GenericAdapter()
 
 

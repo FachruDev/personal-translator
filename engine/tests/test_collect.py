@@ -87,6 +87,22 @@ def test_mgeko_adapter_accepts_new_image_server():
     assert a.check_sequence(urls) is None
 
 
+def test_comizy_adapter_keeps_strips_drops_covers():
+    from pt.collect.adapters import ComizyAdapter
+    from pt.collect.urls import parse_chapter_url
+
+    u = "https://comizy.io/lucky-mia/chapter-1"
+    a = adapter_for(u)
+    assert isinstance(a, ComizyAdapter)
+    ref = parse_chapter_url(u)
+    assert (ref.series, ref.chapter) == ("lucky-mia", "1")
+    strips = [f"https://x{i}.cmzcdn.org/e/E0APUVBMBQACVk1WUgsBVlBUVR{i}.webp" for i in range(1, 14)]
+    imgs = [*({"src": s, "w": 690, "h": 14000} for s in strips),
+            {"src": "https://rx.comizy.io/covers/77495cc27317.webp", "w": 400, "h": 600},
+            {"src": "https://rx.comizy.io/covers/548b2afb9b96.webp", "w": 512, "h": 768}]
+    assert a.select_images(imgs) == strips
+
+
 @pytest.mark.parametrize("url", URLS)
 def test_select_images_same_as_legacy(url):
     assert adapter_for(url).select_images(IMAGES) == legacy.select_page_images(IMAGES, legacy.rule_for(url))
